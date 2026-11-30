@@ -310,3 +310,25 @@ def validate_project_prompt(prompt: str) -> PromptFilterResult:
         reason="Geçerli Arduino proje isteği.",
         user_message=""
     )
+
+
+def validate_code_fix_request(code: str, error: str, project_context: str = "") -> PromptFilterResult:
+    """
+    /api/fix-code uç noktasındaki kod, derleyici hatası ve proje bağlamını
+    zararlı içerik ve yüksek voltaj (220V AC / şebeke elektriği) kalıplarına karşı denetler.
+    """
+    combined = _normalize_text(f"{code or ''} {error or ''} {project_context or ''}")
+    for pattern, desc in SAFETY_PATTERNS:
+        if re.search(pattern, combined):
+            return PromptFilterResult(
+                is_valid=False,
+                filter_type="SAFETY_VIOLATION",
+                reason=desc,
+                user_message=(
+                    "🛡️ Güvenlik Filtresi Uyarısı: Kod onarım isteğinde güvenli olmayan ifadeler tespit edildi. "
+                    "Lütfen yalnızca güvenli 5V Arduino Uno devre kodları üzerinde çalışalım!"
+                ),
+                suggested_prompts=DEFAULT_PROJECT_SUGGESTIONS,
+            )
+    return PromptFilterResult(is_valid=True, filter_type="PASS", reason="Geçerli kod onarım isteği.", user_message="")
+
