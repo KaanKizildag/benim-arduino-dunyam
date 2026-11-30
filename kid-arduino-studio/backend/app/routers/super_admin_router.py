@@ -42,6 +42,14 @@ class UpdateInstitutionRequest(BaseModel):
     student_daily_project_limit: Optional[int] = Field(default=None, ge=1)
 
 
+class UpdateSystemSettingsRequest(BaseModel):
+    default_model: Optional[str] = None
+    allowed_models: Optional[List[str]] = None
+    ollama_url: Optional[str] = None
+    quotas: Optional[dict] = None
+    provider_keys: Optional[dict] = None
+
+
 def _slugify(text: str) -> str:
     tr_map = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
     cleaned = text.translate(tr_map).lower()
@@ -261,3 +269,33 @@ def aggregate_usage_stats_endpoint(
         "users_by_role": role_counts,
         "institution_usage": inst_usage,
     }
+
+
+@router.get("/settings")
+def get_system_settings_endpoint(
+    _actor: User = Depends(require_role("super_admin")),
+    db: Session = Depends(get_db),
+):
+    from app.services.settings_service import get_super_admin_settings_view
+    return get_super_admin_settings_view(db)
+
+
+@router.put("/settings")
+def put_system_settings_endpoint(
+    req: UpdateSystemSettingsRequest,
+    request: Request,
+    actor: User = Depends(require_role("super_admin")),
+    db: Session = Depends(get_db),
+):
+    from app.services.settings_service import update_super_admin_settings
+    return update_super_admin_settings(
+        db=db,
+        actor=actor,
+        default_model=req.default_model,
+        allowed_models=req.allowed_models,
+        ollama_url=req.ollama_url,
+        quotas=req.quotas,
+        provider_keys=req.provider_keys,
+        ip_address=_client_ip(request),
+    )
+

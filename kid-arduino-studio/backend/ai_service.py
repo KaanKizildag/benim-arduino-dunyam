@@ -2363,7 +2363,7 @@ Yukarıdaki isteğe göre SADECE istenen parçaları içeren `netlist` (componen
             akis_adimlari=None,
             akis_diyagrami=flow_obj,
             arduino_kodu=raw_code,
-            guvenlik_notu="Parçaları breadboard pinlerine dikkatlice yerleştir.",
+            guvenlik_notu="Parçaları breadboard pinlerine dikkatlice yerleştir. Devreyi çalıştırmadan önce bağlantılarını öğretmenine kontrol ettir!",
             uyarilar=circuit_warnings + list(report.warnings) + bag_warnings,
             verification=report
         )
@@ -2876,7 +2876,7 @@ Yukarıdaki isteğe göre SADECE istenen parçaları içeren `netlist` (componen
             akis_adimlari=None,
             akis_diyagrami=flow_obj,
             arduino_kodu=raw_code,
-            guvenlik_notu="Parçaları breadboard pinlerine dikkatlice yerleştir.",
+            guvenlik_notu="Parçaları breadboard pinlerine dikkatlice yerleştir. Devreyi çalıştırmadan önce bağlantılarını öğretmenine kontrol ettir!",
             uyarilar=circuit_warnings + list(report.warnings) + bag_warnings,
             verification=report
         )
