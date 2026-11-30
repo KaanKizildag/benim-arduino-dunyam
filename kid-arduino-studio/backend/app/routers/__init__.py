@@ -1,0 +1,3 @@
+"""
+FastAPI modular routers package.
+"""

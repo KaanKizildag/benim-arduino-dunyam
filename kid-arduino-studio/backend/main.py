@@ -47,6 +47,9 @@ from arduino_service import (
     find_arduino_cli_binary,
     ensure_starter_kit_libraries,
 )
+from app.db.session import init_db, get_session_local
+from app.services.auth_service import bootstrap_super_admin_from_env
+from app.routers.auth_router import router as auth_router
 
 load_dotenv()
 
@@ -55,6 +58,7 @@ app = FastAPI(
     description="Çocuklar İçin AI Destekli Görsel Arduino Stüdyosu API",
     version="1.2.0"
 )
+app.include_router(auth_router)
 
 # CORS yapılandırması
 app.add_middleware(
@@ -68,7 +72,11 @@ app.add_middleware(
 
 @app.on_event("startup")
 def on_app_startup():
-    """Sunucu başlarken arka planda temel kit kütüphanelerinin (SSD1306, LCD, DHT vb.) kurulu olduğunu doğrular."""
+    """Sunucu başlarken veritabanını hazırlar, varsa ilk super_admin'i oluşturur ve temel kit kütüphanelerini doğrular."""
+    init_db()
+    session_factory = get_session_local()
+    with session_factory() as db:
+        bootstrap_super_admin_from_env(db)
     cli = find_arduino_cli_binary()
     if cli:
         t = threading.Thread(target=ensure_starter_kit_libraries, args=(cli,), daemon=True)
