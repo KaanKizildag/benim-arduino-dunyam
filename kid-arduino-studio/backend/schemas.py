@@ -140,10 +140,18 @@ class SavedProjectEntry(BaseModel):
     is_preset: bool = Field(default=False, description="Hazır kurgulanmış örnek proje mi?")
     badge: Optional[str] = Field(default="AI Tasarımım ✨", description="Proje rozeti")
     difficulty: Optional[str] = Field(default="Kolay Seviye", description="Zorluk seviyesi")
+    status: str = Field(default="draft", description="Proje durumu: draft | submitted | approved")
+    owner_student_id: Optional[str] = Field(default=None, description="Projeyi oluşturan öğrenci kimliği")
+    owner_student_name: Optional[str] = Field(default=None, description="Öğrenci görünen adı")
+    institution_id: Optional[str] = Field(default=None, description="Kurum kimliği")
+    class_id: Optional[str] = Field(default=None, description="Sınıf kimliği")
+    teacher_note: Optional[str] = Field(default=None, description="Öğretmen geri bildirimi")
     project: ProjeTasarimi = Field(..., description="Projenin tüm devre, akış ve kod verisi")
 
 class AILogEntry(BaseModel):
     id: str = Field(..., description="Log benzersiz kimliği")
+    institution_id: Optional[str] = Field(default=None, description="İsteğin ait olduğu kurum kimliği")
+    user_id: Optional[str] = Field(default=None, description="İsteği yapan kullanıcı kimliği")
     timestamp: str = Field(..., description="İstek zamanı")
     stage: str = Field(..., description="Aşama adı: 1. Aşama (Kablolama), 2. Aşama (Akış & Kod), Repair vb.")
     model: str = Field(..., description="Kullanılan AI modeli")
