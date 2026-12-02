@@ -54,7 +54,7 @@ docker compose up -d --build --force-recreate backend frontend
 | `kid-arduino-backend` | FastAPI (Python 3.11) + arduino-cli | 8001 | 8001 | Arduino kod oluşturma, LLM entegrasyonu, doğrulama, derleme ve veri yönetimi |
 | `kid-arduino-frontend` | Nginx (Alpine) + Vue 3 | 80 | 5173 | Derlenmiş SPA arayüzü ve `/api/` isteklerini backend'e ileten ters vekil (reverse proxy) |
 
-> 🔌 **Karta yükleme:** Backend konteynerinde arduino-cli kurulu olduğu için kod derlenir, ancak bu yapılandırmada konteyner bilgisayarın USB/COM portlarını görmez (yükleme `NO_PORT` döner). Gerçek bir Arduino'ya yüklemek için backend'i yerelde çalıştırın (bkz. [README.md](README.md), Seçenek B).
+> 🔌 **Karta yükleme:** Kod, backend konteynerindeki arduino-cli ile derlenir. Konteyner bilgisayarın USB/COM portlarını görmediği için derlenen HEX dosyası tarayıcıya gönderilir ve tarayıcı kartı **Web Serial** ile doğrudan programlar. Bunun için Chrome veya Edge kullanın ve kartı **4. Çalıştır** ekranındaki **🔌 Kart Eşle** butonuyla bir kez seçin (bkz. [README.md](README.md#arduino-kartına-yükleme)).
 
 ---
 
