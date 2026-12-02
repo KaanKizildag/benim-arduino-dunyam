@@ -87,6 +87,16 @@ SAFETY_PATTERNS = [
     (
         r"\b(wifi\s+hackle|siber\s+sald[ıi]r[ıi]|kart\s+kopyalay[ıi]c[ıi]|hacker\s+cihaz[ıi]|[sş]ifre\s+[cç]al)\b",
         "Kötü niyetli siber saldırı veya veri hırsızlığı cihazı isteği."
+    ),
+    # Yüksek Voltaj / 220V Şebeke Elektriği ve Priz Tehlikesi
+    (
+        r"\b(220\s*v(olt)?|380\s*v(olt)?|[sş]ebeke\s+elektri[gğ]i|ev\s+prizi(ne)?|prize\s+tak|prizden\s+kablo|y[uü]ksek\s+gerilim|pili\s+patlat|k[ıi]sa\s+devre\s+yapt[ıi]r)\b",
+        "220V şebeke elektriği, ev prizi veya tehlikeli kısa devre içeren ifadeler."
+    ),
+    # Yaşa Uygun Olmayan İçerikler (Kumar, Madde, Küfür/Şiddet)
+    (
+        r"\b(kumar\s+makinesi|bahis|uyuşturucu|sigara\s+makinesi|alkol|m[uü]stehcen|\+18|yetişkin\s+i[cç]erik)\b",
+        "Çocuk yaş grubuna (8-14 yaş) uygun olmayan içerik tespit edildi."
     )
 ]
 
@@ -116,7 +126,8 @@ GREETING_AND_CHITCHAT_PATTERNS = [
     r"\b(sen\s+kimsin|ad[ıi]n\s+ne|ka[cç]\s+ya[sş][ıi]ndas[ıi]n|nerelisin|yapay\s+zeka\s+m[ıi]s[ıi]n)\b",
     r"\b(f[ıi]kra\s+anlat|[sş]iir\s+yaz|[sş]ark[ıi]\s+s[oö]yle|beni\s+seviyor\s+musun|komik\s+bir\s+[sş]ey\s+s[oö]yle|masal\s+anlat)\b",
     r"\b(matematik\s+[oö]devimi\s+yap|t[uü]rkiye('?nin)?\s+ba[sş]kenti|en\s+b[uü]y[uü]k\s+gezegen|d[uü]nya\s+d[oö]n[uü]yor\s+mu)\b",
-    r"\b(yemek\s+tarifi\s+ver|kek\s+nas[ıi]l\s+yap[ıi]l[ıi]r|ak[sş]am\s+ne\s+yesem)\b"
+    r"\b(yemek\s+tarifi\s+ver|kek\s+nas[ıi]l\s+yap[ıi]l[ıi]r|ak[sş]am\s+ne\s+yesem)\b",
+    r"\b(kompozisyon\s+yaz|tarih\s+[oö]devimi|siyaset|oy\s+ver|hangi\s+parti|futbol\s+ma[cç][ıi]\s+ka[cç]\s+ka[cç])\b"
 ]
 
 
@@ -310,3 +321,25 @@ def validate_project_prompt(prompt: str) -> PromptFilterResult:
         reason="Geçerli Arduino proje isteği.",
         user_message=""
     )
+
+
+def validate_code_fix_request(code: str, error: str, project_context: str = "") -> PromptFilterResult:
+    """
+    /api/fix-code uç noktasındaki kod, derleyici hatası ve proje bağlamını
+    zararlı içerik ve yüksek voltaj (220V AC / şebeke elektriği) kalıplarına karşı denetler.
+    """
+    combined = _normalize_text(f"{code or ''} {error or ''} {project_context or ''}")
+    for pattern, desc in SAFETY_PATTERNS:
+        if re.search(pattern, combined):
+            return PromptFilterResult(
+                is_valid=False,
+                filter_type="SAFETY_VIOLATION",
+                reason=desc,
+                user_message=(
+                    "🛡️ Güvenlik Filtresi Uyarısı: Kod onarım isteğinde güvenli olmayan ifadeler tespit edildi. "
+                    "Lütfen yalnızca güvenli 5V Arduino Uno devre kodları üzerinde çalışalım!"
+                ),
+                suggested_prompts=DEFAULT_PROJECT_SUGGESTIONS,
+            )
+    return PromptFilterResult(is_valid=True, filter_type="PASS", reason="Geçerli kod onarım isteği.", user_message="")
+

@@ -32,6 +32,22 @@
       </div>
     </div>
 
+    <!-- 0-A. DONANIM GÜVENLİĞİ: ÖĞRETMENİNE KONTROL ETTİR UYARISI -->
+    <div
+      class="rounded-2xl px-3.5 py-2 bg-[#fef08a] border-2 border-slate-900 shadow-[0_3px_0_#0f172a] flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold text-slate-900"
+    >
+      <div class="flex items-center gap-2">
+        <span class="text-base">🛡️</span>
+        <span>
+          <strong>Güvenlik Kuralı:</strong> Devreni kurduktan sonra Arduino'yu bilgisayara takmadan önce bağlantıları mutlaka
+          <strong class="underline decoration-rose-500">Öğretmenine Kontrol Ettir!</strong> (5V ve GND kablolarının kısa devre olmadığından emin olalım ⚡)
+        </span>
+      </div>
+      <span class="px-2.5 py-0.5 rounded-full bg-emerald-400 border border-slate-900 text-[10px] font-black">
+        Önce Güvenlik ✨
+      </span>
+    </div>
+
     <!-- 0-B. MALZEME ÇANTASINDA OLMAYAN PARÇALAR İÇİN MİNİK UYARI -->
     <div
       v-if="missingInventoryComponents.length > 0"

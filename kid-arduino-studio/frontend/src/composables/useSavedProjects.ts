@@ -1,5 +1,7 @@
 /**
- * Composable for managing user saved projects and localStorage offline fallback.
+ * Composable for managing user saved projects strictly through authenticated backend APIs.
+ * Shared browser localStorage caching of projects is intentionally disabled to guarantee
+ * strict student & institution isolation on shared classroom computers.
  */
 
 import { ref, type Ref } from 'vue';
@@ -19,66 +21,46 @@ export function useSavedProjects(
     try {
       const data = await api.getSavedProjects();
       savedProjects.value = data.filter((p) => !p.is_preset);
-      localStorage.setItem('kid_arduino_saved_projects', JSON.stringify(savedProjects.value));
-      return;
     } catch {
-      // Backend ulaşılamazsa localStorage yedeğinden oku
+      savedProjects.value = [];
     }
-
-    try {
-      const cached = localStorage.getItem('kid_arduino_saved_projects');
-      if (cached) {
-        const parsed: SavedProjectEntry[] = JSON.parse(cached);
-        savedProjects.value = parsed.filter((p) => !p.is_preset);
-        return;
-      }
-    } catch {
-      // ignore
-    }
-
-    savedProjects.value = [];
   }
 
-  async function saveCurrentProjectToHistory(promptStr?: string, badgeStr = 'AI Tasarımım ✨') {
+  async function saveCurrentProjectToHistory(
+    promptStr?: string,
+    badgeStr = 'AI Tasarımım ✨',
+    statusStr?: string
+  ) {
     if (!currentProject.value.netlist || currentProject.value.netlist.components.length === 0) {
-      return;
+      return null;
     }
     const finalPrompt = promptStr || currentPromptText.value || currentProject.value.proje_adi;
     try {
       const savedEntry = await api.saveProject({
+        id: currentProjectId.value || undefined,
         prompt: finalPrompt,
         badge: badgeStr,
+        status: statusStr,
         project: currentProject.value,
       });
       currentProjectId.value = savedEntry.id;
       await fetchSavedProjects();
-      return;
+      return savedEntry;
     } catch {
-      // Offline fallback
+      return null;
     }
-
-    const localEntry: SavedProjectEntry = {
-      id: `local_${Date.now()}`,
-      created_at: new Date().toLocaleString('tr-TR'),
-      prompt: finalPrompt,
-      is_preset: false,
-      badge: badgeStr,
-      difficulty: 'Özel Kurgu',
-      project: JSON.parse(JSON.stringify(currentProject.value)),
-    };
-    savedProjects.value = [localEntry, ...savedProjects.value];
-    currentProjectId.value = localEntry.id;
-    localStorage.setItem('kid_arduino_saved_projects', JSON.stringify(savedProjects.value));
   }
 
   async function handleDeleteSavedProject(projectId: string) {
     try {
       await api.deleteProject(projectId);
+      savedProjects.value = savedProjects.value.filter((p) => p.id !== projectId);
+      if (currentProjectId.value === projectId) {
+        currentProjectId.value = '';
+      }
     } catch {
       // ignore
     }
-    savedProjects.value = savedProjects.value.filter((p) => p.id !== projectId);
-    localStorage.setItem('kid_arduino_saved_projects', JSON.stringify(savedProjects.value));
   }
 
   function handleSelectSavedProject(payload: { entry: SavedProjectEntry; targetStep: number }) {
