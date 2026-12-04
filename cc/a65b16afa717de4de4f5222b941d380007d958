@@ -1,0 +1,24 @@
+kid-arduino-studio/backend/requirements.txt
+  s_14d843a373df50::t_c631aafd738b5f 2
+kid-arduino-studio/backend/main.py
+  s_14d843a373df50::t_6f8b6b41636ba9 54-67
+  s_14d843a373df50::t_9264136f79f2ab 1
+kid-arduino-studio/backend/tests/test_api_upload.py
+  s_14d843a373df50::t_9123a188a2a9c2 1-40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.8",
+  "base_commit_sha": "cca65b16afa717de4de4f5222b941d380007d958",
+  "prompts": {},
+  "sessions": {
+    "s_14d843a373df50": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_dbd492e85ffefaaL0f969nddGV",
+        "model": "unknown"
+      },
+      "human_author": "hkizildag <huseyinkaan.kizildag@gmail.com>"
+    }
+  }
+}
