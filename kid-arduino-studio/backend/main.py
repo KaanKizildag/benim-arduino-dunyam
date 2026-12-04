@@ -1,3 +1,4 @@
+import inspect
 import os
 import json
 import subprocess
@@ -50,11 +51,20 @@ from arduino_service import (
 
 load_dotenv()
 
-app = FastAPI(
-    title="Kid Arduino Studio Backend",
-    description="Çocuklar İçin AI Destekli Görsel Arduino Stüdyosu API",
-    version="1.2.0"
-)
+_fastapi_kwargs = {
+    "title": "Kid Arduino Studio Backend",
+    "description": "Çocuklar İçin AI Destekli Görsel Arduino Stüdyosu API",
+    "version": "1.2.0",
+}
+if "telemetry" in inspect.signature(FastAPI.__init__).parameters:
+    _fastapi_kwargs["telemetry"] = {
+        "tracing": False,
+        "metrics": False,
+        "logs": False,
+        "auto_configure": False,
+    }
+
+app = FastAPI(**_fastapi_kwargs)
 
 # CORS yapılandırması
 app.add_middleware(
