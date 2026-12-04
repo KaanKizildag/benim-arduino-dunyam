@@ -243,7 +243,7 @@
           <input
             v-model="manualInput"
             type="text"
-            placeholder="Serial porta veri gönder veya test satırı yaz (örn: IsikSol: 750, IsikSag: 320)..."
+            placeholder="Serial porta veri gönder veya test satırı yaz (örn: Isik Degeri: 420, Mesafe: 15)..."
             class="flex-1 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-white placeholder:text-slate-500 outline-none focus:border-sky-400"
             @keydown.enter.prevent="sendManualSerialLine"
           />
@@ -291,6 +291,7 @@
               <div class="flex items-center gap-1.5">
                 <span class="text-base">{{ ch.icon }}</span>
                 <span class="text-xs font-black text-slate-900">{{ ch.label }}</span>
+                <span v-if="ch.partLabel" class="text-[10px] font-bold text-slate-500">({{ ch.partLabel }})</span>
                 <span v-if="ch.pinBadge" class="px-1.5 py-0.2 rounded bg-sky-100 border border-slate-900 text-[9px] font-black text-sky-950">
                   {{ ch.pinBadge }}
                 </span>
@@ -382,6 +383,7 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import type { PortInfo, CircuitNetlist, UploadResult } from '../types/project';
 import { flashArduinoUnoWebSerial } from '../utils/arduinoFlasher';
+import { parseChannelsFromText, parseLabelOnlyLine } from '../utils/serialParser';
 
 const props = defineProps<{
   isUploading: boolean;
@@ -415,6 +417,21 @@ interface ChannelMeta {
   max: number;
   unit: string;
   color: string;
+  /** Arduino etiketinde geçerse bu bileşenle eşleşen anahtar kelimeler (ASCII, küçük harf). */
+  keywords: string[];
+}
+
+/** Etiketleri karşılaştırmak için Türkçe karakterleri sadeleştirir: "Işık Değeri" → "isikdegeri". */
+function simplifyLabel(text: string): string {
+  return text
+    .toLocaleLowerCase('tr-TR')
+    .replace(/ı/g, 'i')
+    .replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u')
+    .replace(/ş/g, 's')
+    .replace(/ö/g, 'o')
+    .replace(/ç/g, 'c')
+    .replace(/[^a-z0-9]/g, '');
 }
 
 const COLORS = ['#38bdf8', '#4ade80', '#f59e0b', '#f43f5e', '#a855f7'];
@@ -537,7 +554,8 @@ const expectedChannels = computed<ChannelMeta[]>(() => {
         min: 0,
         max: 1023,
         unit: '/ 1023',
-        color
+        color,
+        keywords: ['isik', 'ldr', 'light', 'fotodirenc', 'aydinlik']
       });
     } else if (comp.type === 'wokwi-hc-sr04') {
       metas.push({
@@ -548,7 +566,8 @@ const expectedChannels = computed<ChannelMeta[]>(() => {
         min: 2,
         max: 200,
         unit: 'cm',
-        color
+        color,
+        keywords: ['mesafe', 'uzaklik', 'distance']
       });
     } else if (comp.type === 'wokwi-potentiometer') {
       metas.push({
@@ -559,7 +578,8 @@ const expectedChannels = computed<ChannelMeta[]>(() => {
         min: 0,
         max: 1023,
         unit: '/ 1023',
-        color
+        color,
+        keywords: ['pot', 'ayar']
       });
     } else if (comp.type === 'wokwi-pushbutton') {
       metas.push({
@@ -570,7 +590,8 @@ const expectedChannels = computed<ChannelMeta[]>(() => {
         min: 0,
         max: 1,
         unit: '(0/1)',
-        color
+        color,
+        keywords: ['buton', 'dugme', 'button']
       });
     } else if (comp.type === 'wokwi-servo') {
       metas.push({
@@ -581,7 +602,8 @@ const expectedChannels = computed<ChannelMeta[]>(() => {
         min: 0,
         max: 180,
         unit: '°',
-        color
+        color,
+        keywords: ['servo', 'aci']
       });
     }
   }
@@ -590,26 +612,10 @@ const expectedChannels = computed<ChannelMeta[]>(() => {
 });
 
 /**
- * Bir Serial Monitor satırındaki `Key: Value`, `Key = Value` veya tekil sayıları ayrıştırır.
+ * Arduino satırı yalnızca bir etiketle bittiyse ("Isik Degeri:"), bir sonraki
+ * etiketsiz sayı bu etiketle kaydedilir.
  */
-function parseChannelsFromText(lineText: string): Record<string, number> {
-  const result: Record<string, number> = {};
-  const pairRegex = /([A-Za-z0-9_ğüşıöçĞÜŞİÖÇ]+)\s*[:=]\s*(-?\d+(?:\.\d+)?)/g;
-  let match: RegExpExecArray | null;
-  while ((match = pairRegex.exec(lineText)) !== null) {
-    if (match[1] && match[2] !== undefined) {
-      result[match[1]] = Number(match[2]);
-    }
-  }
-
-  if (Object.keys(result).length === 0) {
-    const trimmed = lineText.trim();
-    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
-      result['Deger'] = Number(trimmed);
-    }
-  }
-  return result;
-}
+let pendingSerialLabel: string | null = null;
 
 function appendSerialLine(
   text: string,
@@ -619,9 +625,16 @@ function appendSerialLine(
 ) {
   if (isPaused.value && source !== 'user' && source !== 'system') return;
 
-  const parsed = explicitChannels && Object.keys(explicitChannels).length > 0
-    ? explicitChannels
-    : parseChannelsFromText(text);
+  let parsed: Record<string, number> = {};
+  if (explicitChannels && Object.keys(explicitChannels).length > 0) {
+    parsed = explicitChannels;
+  } else if (source !== 'system') {
+    // Sistem mesajları (örn. "Kod: 1006") sensör kanalı olarak yorumlanmaz.
+    // Elle gönderilen satırlar ekranda "> " önekiyle gösterilir; ayrıştırırken önek atılır.
+    const parseText = source === 'user' ? text.replace(/^>\s*/, '') : text;
+    parsed = parseChannelsFromText(parseText, pendingSerialLabel ?? undefined);
+    pendingSerialLabel = Object.keys(parsed).length === 0 ? parseLabelOnlyLine(parseText) : null;
+  }
 
   for (const [k, v] of Object.entries(parsed)) {
     channelValues.value[k] = v;
@@ -661,9 +674,14 @@ const channelCards = computed(() => {
   if (activeKeys.length === 0) return [];
 
   return activeKeys.slice(0, 5).map((key, idx) => {
-    const meta = expectedChannels.value.find(
-      m => m.name.toLowerCase() === key.toLowerCase() || m.label.toLowerCase().includes(key.toLowerCase())
-    ) || expectedChannels.value[idx];
+    // Arduino'nun yazdığı etiketi (örn. "Isik Degeri") devredeki bileşenle eşleştir:
+    // önce bileşen adı/etiketi, sonra anahtar kelime, en son sıra numarası.
+    const simpleKey = simplifyLabel(key);
+    const metas = expectedChannels.value;
+    const meta =
+      metas.find(m => simplifyLabel(m.name) === simpleKey || simplifyLabel(m.label) === simpleKey) ||
+      metas.find(m => m.keywords.some(kw => simpleKey.includes(kw))) ||
+      metas[idx];
 
     const min = meta?.min ?? 0;
     const max = meta?.max ?? (key.toLowerCase().includes('aci') || key.toLowerCase().includes('servo') ? 180 : 1023);
@@ -684,7 +702,10 @@ const channelCards = computed(() => {
 
     return {
       name: key,
-      label: meta?.label || key,
+      // Kartta Arduino'nun Serial Monitor'e yazdığı etiket gösterilir ("Isik Degeri").
+      label: key,
+      // Eşleşen devre bileşeninin adı farklıysa küçük not olarak gösterilir ("LDR1").
+      partLabel: meta && simplifyLabel(meta.label) !== simpleKey ? meta.label : '',
       icon: meta?.icon || '📡',
       pinBadge: meta?.pinBadge,
       currentValue: val,
@@ -908,6 +929,7 @@ async function sendManualSerialLine() {
 
 function clearSerialMonitor() {
   serialLines.value = [];
+  pendingSerialLabel = null;
 }
 
 /**
