@@ -62,6 +62,7 @@
         class="relative z-10 w-full overflow-x-auto overflow-y-visible py-3 px-1 my-auto"
       >
         <div
+          ref="diagramRef"
           class="relative mx-auto"
           :style="{ width: `${graphLayout.width}px`, height: `${graphLayout.height}px` }"
         >
@@ -112,7 +113,7 @@
             <div
               v-for="edge in graphLayout.allLabeledEdges"
               :key="`lbl-${edge.key}`"
-              class="absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-full border-2 border-slate-900 text-[10px] font-black shadow-2xs whitespace-nowrap"
+              class="absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-full border-2 border-slate-900 text-[10px] font-black shadow-2xs max-w-[150px] w-max text-center leading-tight"
               :class="edge.badgeClass"
               :style="{ left: `${edge.labelX}px`, top: `${edge.labelY}px` }"
             >
@@ -124,13 +125,14 @@
           <div
             v-for="node in graphLayout.nodes"
             :key="node.id"
+            :data-flow-node="node.id"
             class="absolute z-20 rounded-2xl border-[2.5px] border-slate-900 p-2.5 flex flex-col justify-between transition hover:-translate-y-0.5"
             :class="node.style.cardClass"
             :style="{
               left: `${node.x}px`,
               top: `${node.y}px`,
               width: `${node.w}px`,
-              minHeight: `${node.h}px`
+              minHeight: '84px'
             }"
           >
             <!-- Üst Başlık Satırı (Tip İkonu + Rozet) -->
@@ -281,7 +283,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import WokwiComponentPreview from './WokwiComponentPreview.vue';
 import type {
   AkisAdimi,
@@ -443,83 +445,254 @@ function getEdgeBadgeStyle(label: string, isBack: boolean): { badgeClass: string
   return { badgeClass: 'bg-amber-200 text-amber-950', strokeColor: '#0f172a' };
 }
 
-// Katmanlı (Top-Down BFS) Grafik Yerleşimi
+// ---------------------------------------------------------------------------
+// Katmanlı (Sugiyama benzeri) Grafik Yerleşimi
+// 1) Gerçek döngüler (loop() geri dönüşleri) DFS ile ayrılır, sağdaki raydan çizilir.
+// 2) Kalan bağlantılarla her düğüm "en uzun yol" katmanına yerleşir; böylece ileri
+//    giden her ok en az bir satır aşağı iner (aynı satıra düşen birleşme olmaz).
+// 3) Birden fazla satır atlayan oklar için ara satırlara görünmez "şerit" (dummy)
+//    noktaları eklenir; ok, kartların arasından bu şeritlerden geçer, kart altından değil.
+// 4) Kart yükseklikleri ekranda ölçülür (ResizeObserver); tahmin sadece ilk karede kullanılır.
+// ---------------------------------------------------------------------------
+const diagramRef = ref<HTMLElement | null>(null);
+const measuredHeights = ref<Record<string, number>>({});
+let cardResizeObserver: ResizeObserver | null = null;
+
+function measureCardHeights() {
+  const root = diagramRef.value;
+  if (!root) return;
+  const next: Record<string, number> = { ...measuredHeights.value };
+  let changed = false;
+  root.querySelectorAll<HTMLElement>('[data-flow-node]').forEach(el => {
+    const id = el.dataset.flowNode;
+    if (!id) return;
+    const h = Math.ceil(el.offsetHeight);
+    if (h > 0 && Math.abs((next[id] || 0) - h) > 1) {
+      next[id] = h;
+      changed = true;
+    }
+  });
+  if (changed) measuredHeights.value = next;
+}
+
+function observeCards() {
+  cardResizeObserver?.disconnect();
+  const root = diagramRef.value;
+  if (!root) return;
+  if (typeof ResizeObserver !== 'undefined') {
+    cardResizeObserver = new ResizeObserver(() => measureCardHeights());
+    root.querySelectorAll<HTMLElement>('[data-flow-node]').forEach(el => cardResizeObserver!.observe(el));
+  }
+  measureCardHeights();
+}
+
+onBeforeUnmount(() => cardResizeObserver?.disconnect());
+
+// Ortogonal çizgiyi köşeleri yuvarlatılmış SVG path'ine çevirir
+function roundedPath(pts: Array<[number, number]>, radius = 10): string {
+  let d = `M ${pts[0][0]} ${pts[0][1]}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i - 1];
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[i + 1];
+    const d1 = Math.hypot(x1 - x0, y1 - y0) || 1;
+    const d2 = Math.hypot(x2 - x1, y2 - y1) || 1;
+    const r = Math.min(radius, d1 / 2, d2 / 2);
+    const ax = x1 + ((x0 - x1) * r) / d1;
+    const ay = y1 + ((y0 - y1) * r) / d1;
+    const bx = x1 + ((x2 - x1) * r) / d2;
+    const by = y1 + ((y2 - y1) * r) / d2;
+    d += ` L ${ax} ${ay} Q ${x1} ${y1} ${bx} ${by}`;
+  }
+  const last = pts[pts.length - 1];
+  d += ` L ${last[0]} ${last[1]}`;
+  return d;
+}
+
 const graphLayout = computed(() => {
   const nodes = activeDiagram.value.dugumler || [];
-  const edges = activeDiagram.value.baglantilar || [];
 
   if (nodes.length === 0) {
     return { width: 400, height: 120, nodes: [], forwardEdges: [], backEdges: [], allLabeledEdges: [] };
   }
 
-  const adj = new Map<string, string[]>();
-  const inDeg = new Map<string, number>();
-  for (const n of nodes) {
-    adj.set(n.id, []);
-    inDeg.set(n.id, 0);
-  }
-  for (const e of edges) {
-    if (adj.has(e.kaynak) && inDeg.has(e.hedef)) {
-      adj.get(e.kaynak)!.push(e.hedef);
-      inDeg.set(e.hedef, (inDeg.get(e.hedef) || 0) + 1);
-    }
-  }
-
-  // Kök düğüm: in-degree 0 veya baslangic/kurulum tipindeki ilk düğüm
-  const root =
-    nodes.find(n => (inDeg.get(n.id) || 0) === 0) ||
-    nodes.find(n => n.tip === 'baslangic' || n.tip === 'kurulum') ||
-    nodes[0];
-
-  // BFS ile katman (seviye) hesapla
-  const levelMap = new Map<string, number>();
-  const queue: string[] = [root.id];
-  levelMap.set(root.id, 0);
-
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    const curLvl = levelMap.get(cur) || 0;
-    for (const nxt of adj.get(cur) || []) {
-      if (!levelMap.has(nxt)) {
-        levelMap.set(nxt, curLvl + 1);
-        queue.push(nxt);
-      }
-    }
-  }
-
-  // Bağlantısız kalan düğümler varsa sona ekle
-  let maxLevel = Math.max(0, ...Array.from(levelMap.values()));
-  for (const n of nodes) {
-    if (!levelMap.has(n.id)) {
-      maxLevel += 1;
-      levelMap.set(n.id, maxLevel);
-    }
-  }
-
-  // Düğümleri katmanlara grupla
-  const levels: Array<typeof nodes> = [];
-  for (let l = 0; l <= maxLevel; l++) levels.push([]);
-  for (const n of nodes) {
-    levels[levelMap.get(n.id) || 0].push(n);
-  }
-
   const NODE_W = 206;
-  const GAP_X = 24;
-  const GAP_Y = 54;
-  const PAD_X = 28;
-  const PAD_TOP = 18;
-  const BACK_RAIL_PAD = 72;
+  const DUMMY_W = 16;
+  const GAP_X = 26;
+  const GAP_Y = 58;
+  const PAD_X = 24;
+  const PAD_TOP = 30;
+  const PAD_BOTTOM = 28;
+  const RAIL_GAP = 30;
+  const LANE_STEP = 14;
+  const RIGHT_PAD = 56;
+  const MIN_CARD_H = 84;
 
-  // Her düğümün tahmini yüksekliği (parçaları varsa biraz daha uzun)
-  const estimateHeight = (n: (typeof nodes)[number]) => {
-    const hasParts = (n.parcalar || []).some(pid => compMap.value.has(pid));
-    const textLines = Math.ceil((n.metin || '').length / 28);
-    return 66 + Math.max(1, textLines) * 15 + (hasParts ? 36 : 0);
+  type FlowNode = (typeof nodes)[number];
+  const nodeById = new Map<string, FlowNode>(nodes.map(n => [n.id, n]));
+  const edges = (activeDiagram.value.baglantilar || []).filter(
+    e => nodeById.has(e.kaynak) && nodeById.has(e.hedef)
+  );
+
+  // Kart yüksekliği: ölçülen gerçek yükseklik, yoksa (ilk kare) tahmin
+  const estimateHeight = (n: FlowNode) => {
+    const partCount = (n.parcalar || []).filter(pid => compMap.value.has(pid)).length;
+    const textLines = Math.max(1, Math.ceil((n.metin || '').length / 26));
+    return 62 + textLines * 16 + partCount * 34;
   };
+  const heightOf = (id: string) =>
+    Math.max(MIN_CARD_H, measuredHeights.value[id] ?? estimateHeight(nodeById.get(id)!));
 
-  const maxRowCols = Math.max(1, ...levels.map(row => row.length));
-  const contentWidth = maxRowCols * NODE_W + Math.max(0, maxRowCols - 1) * GAP_X;
-  const totalWidth = Math.max(460, PAD_X * 2 + contentWidth + BACK_RAIL_PAD);
+  // 1) DÖNGÜ KIRMA: DFS yığınındaki bir düğüme dönen bağlantı gerçek geri dönüştür
+  const outEdges = new Map<string, number[]>(nodes.map(n => [n.id, []]));
+  const inCount = new Map<string, number>(nodes.map(n => [n.id, 0]));
+  edges.forEach((e, i) => {
+    outEdges.get(e.kaynak)!.push(i);
+    inCount.set(e.hedef, (inCount.get(e.hedef) || 0) + 1);
+  });
+  const isLoop = edges.map(() => false);
+  const visitState = new Map<string, 1 | 2>();
+  const visit = (id: string) => {
+    visitState.set(id, 1);
+    for (const ei of outEdges.get(id)!) {
+      const t = edges[ei].hedef;
+      const st = visitState.get(t);
+      if (st === 1) isLoop[ei] = true;
+      else if (!st) visit(t);
+    }
+    visitState.set(id, 2);
+  };
+  const dfsStarts = [
+    ...nodes.filter(n => (inCount.get(n.id) || 0) === 0),
+    ...nodes.filter(n => n.tip === 'baslangic' || n.tip === 'kurulum'),
+    ...nodes
+  ];
+  for (const n of dfsStarts) if (!visitState.has(n.id)) visit(n.id);
+
+  // 2) KATMANLAMA: döngüsüz grafikte en uzun yol (Kahn topolojik sırası)
+  const fwdIdx = edges.map((_, i) => i).filter(i => !isLoop[i]);
+  const remaining = new Map<string, number>(nodes.map(n => [n.id, 0]));
+  fwdIdx.forEach(i => remaining.set(edges[i].hedef, remaining.get(edges[i].hedef)! + 1));
+  const layerOf = new Map<string, number>(nodes.map(n => [n.id, 0]));
+  const topo: string[] = [];
+  const queue = nodes.filter(n => remaining.get(n.id) === 0).map(n => n.id);
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    topo.push(id);
+    for (const ei of outEdges.get(id)!) {
+      if (isLoop[ei]) continue;
+      const t = edges[ei].hedef;
+      layerOf.set(t, Math.max(layerOf.get(t)!, layerOf.get(id)! + 1));
+      remaining.set(t, remaining.get(t)! - 1);
+      if (remaining.get(t) === 0) queue.push(t);
+    }
+  }
+  // Güvenlik: herhangi bir sebeple sıralanamayan düğüm kalırsa sona ekle
+  for (const n of nodes) if (!topo.includes(n.id)) topo.push(n.id);
+  const maxLayer = Math.max(0, ...Array.from(layerOf.values()));
+
+  // 3) SATIR ÖĞELERİ: gerçek düğümler + satır atlayan oklar için şerit noktaları
+  interface LayoutItem {
+    key: string;
+    real: boolean;
+    w: number;
+    layer: number;
+    preds: string[];
+    succs: string[];
+    order: number;
+    x: number;
+  }
+  const items = new Map<string, LayoutItem>();
+  const rows: string[][] = Array.from({ length: maxLayer + 1 }, () => []);
+  for (const id of topo) {
+    const l = layerOf.get(id)!;
+    items.set(id, { key: id, real: true, w: NODE_W, layer: l, preds: [], succs: [], order: 0, x: 0 });
+    rows[l].push(id);
+  }
+  const chainOf = new Map<number, string[]>();
+  for (const i of fwdIdx) {
+    const e = edges[i];
+    const ls = layerOf.get(e.kaynak)!;
+    const ld = layerOf.get(e.hedef)!;
+    const chain = [e.kaynak];
+    for (let l = ls + 1; l < ld; l++) {
+      const key = `__serit_${i}_${l}`;
+      items.set(key, { key, real: false, w: DUMMY_W, layer: l, preds: [], succs: [], order: 0, x: 0 });
+      rows[l].push(key);
+      chain.push(key);
+    }
+    chain.push(e.hedef);
+    for (let c = 0; c < chain.length - 1; c++) {
+      items.get(chain[c])!.succs.push(chain[c + 1]);
+      items.get(chain[c + 1])!.preds.push(chain[c]);
+    }
+    chainOf.set(i, chain);
+  }
+
+  // 4) KESİŞİM AZALTMA: komşuların ortalama sırasına göre (barycenter) birkaç tur sırala
+  const renumber = (row: string[]) => row.forEach((k, idx) => (items.get(k)!.order = idx));
+  rows.forEach(renumber);
+  const sortRow = (row: string[], useSuccs: boolean) => {
+    const score = new Map<string, number>();
+    for (const k of row) {
+      const it = items.get(k)!;
+      const nb = useSuccs ? it.succs : it.preds;
+      score.set(k, nb.length ? nb.reduce((s, n) => s + items.get(n)!.order, 0) / nb.length : it.order);
+    }
+    row.sort((a, b) => score.get(a)! - score.get(b)! || items.get(a)!.order - items.get(b)!.order);
+    renumber(row);
+  };
+  for (let iter = 0; iter < 4; iter++) {
+    for (let l = 1; l < rows.length; l++) sortRow(rows[l], false);
+    for (let l = rows.length - 2; l >= 0; l--) sortRow(rows[l], true);
+  }
+
+  // 5) X KONUMLARI: her öğe üstündeki bağlı öğelerin ortasına yerleşir, sıra korunur
+  const centerOf = (k: string) => items.get(k)!.x + items.get(k)!.w / 2;
+  const placeRow = (row: string[], desired: (k: string, packedCenter: number) => number) => {
+    const totalW = row.reduce((s, k) => s + items.get(k)!.w, 0) + Math.max(0, row.length - 1) * GAP_X;
+    let cursor = -totalW / 2;
+    const want = row.map(k => {
+      const it = items.get(k)!;
+      const packedCenter = cursor + it.w / 2;
+      cursor += it.w + GAP_X;
+      return desired(k, packedCenter) - it.w / 2;
+    });
+    const xs = [...want];
+    for (let i = 1; i < row.length; i++) {
+      xs[i] = Math.max(xs[i], xs[i - 1] + items.get(row[i - 1])!.w + GAP_X);
+    }
+    const drift = row.length ? row.reduce((s, _, i) => s + (xs[i] - want[i]), 0) / row.length : 0;
+    row.forEach((k, i) => (items.get(k)!.x = xs[i] - drift));
+  };
+  rows.forEach((row, l) =>
+    placeRow(row, (k, packed) => {
+      if (l === 0) return packed;
+      const preds = items.get(k)!.preds;
+      return preds.length ? preds.reduce((s, p) => s + centerOf(p), 0) / preds.length : packed;
+    })
+  );
+  let minX = Infinity;
+  let maxRight = -Infinity;
+  items.forEach(it => {
+    minX = Math.min(minX, it.x);
+    maxRight = Math.max(maxRight, it.x + it.w);
+  });
+  const shiftX = PAD_X - minX;
+  items.forEach(it => (it.x += shiftX));
+  maxRight += shiftX;
+
+  // 6) Y KONUMLARI: satır yüksekliği = satırdaki en uzun kartın ölçülen yüksekliği
+  const rowTop: number[] = [];
+  const rowBottom: number[] = [];
+  let cursorY = PAD_TOP;
+  rows.forEach((row, l) => {
+    const realHeights = row.filter(k => items.get(k)!.real).map(k => heightOf(k));
+    const h = Math.max(40, ...realHeights);
+    rowTop[l] = cursorY;
+    rowBottom[l] = cursorY + h;
+    cursorY += h + GAP_Y;
+  });
 
   interface PlacedNode {
     id: string;
@@ -534,49 +707,31 @@ const graphLayout = computed(() => {
     style: NodeVisualStyle;
     resolvedParts: NetlistComponent[];
   }
-
-  const placedNodes: PlacedNode[] = [];
   const placedById = new Map<string, PlacedNode>();
-
-  let cursorY = PAD_TOP;
-  let orderCounter = 1;
-  const usableWidth = totalWidth - PAD_X * 2 - BACK_RAIL_PAD;
-
-  for (let l = 0; l < levels.length; l++) {
-    const row = levels[l];
-    if (row.length === 0) continue;
-    const rowW = row.length * NODE_W + Math.max(0, row.length - 1) * GAP_X;
-    const startX = PAD_X + Math.max(0, Math.round((usableWidth - rowW) / 2));
-    let rowMaxH = 88;
-
-    row.forEach((n, idx) => {
-      const h = estimateHeight(n);
-      if (h > rowMaxH) rowMaxH = h;
-      const resolvedParts = (n.parcalar || [])
-        .map(pid => compMap.value.get(pid))
-        .filter((c): c is NetlistComponent => Boolean(c));
-
+  const placedNodes: PlacedNode[] = topo
+    .map(id => {
+      const n = nodeById.get(id)!;
+      const it = items.get(id)!;
       const p: PlacedNode = {
-        id: n.id,
-        order: orderCounter++,
+        id,
+        order: 0,
         tip: n.tip,
         metin: n.metin,
-        x: startX + idx * (NODE_W + GAP_X),
-        y: cursorY,
+        x: it.x,
+        y: rowTop[it.layer],
         w: NODE_W,
-        h,
-        level: l,
+        h: heightOf(id),
+        level: it.layer,
         style: getNodeStyle(n.tip),
-        resolvedParts
+        resolvedParts: (n.parcalar || [])
+          .map(pid => compMap.value.get(pid))
+          .filter((c): c is NetlistComponent => Boolean(c))
       };
-      placedNodes.push(p);
-      placedById.set(n.id, p);
-    });
-
-    cursorY += rowMaxH + GAP_Y;
-  }
-
-  const totalHeight = Math.max(180, cursorY - GAP_Y + 28);
+      placedById.set(id, p);
+      return p;
+    })
+    .sort((a, b) => a.level - b.level || a.x - b.x);
+  placedNodes.forEach((p, i) => (p.order = i + 1));
 
   interface DrawnEdge {
     key: string;
@@ -587,59 +742,152 @@ const graphLayout = computed(() => {
     badgeClass: string;
     strokeColor: string;
   }
-
   const forwardEdges: DrawnEdge[] = [];
   const backEdges: DrawnEdge[] = [];
-  const backRailX = totalWidth - BACK_RAIL_PAD + 28;
-  let backIdx = 0;
 
-  edges.forEach((e, idx) => {
-    const src = placedById.get(e.kaynak);
-    const dst = placedById.get(e.hedef);
-    if (!src || !dst) return;
+  // Çıkış/giriş noktaları: bir kartın birden fazla oku varsa alt/üst kenara yayılır
+  const spreadPorts = (list: Array<{ edge: number; towardX: number }>, node: PlacedNode) => {
+    const ports = new Map<number, number>();
+    list
+      .sort((a, b) => a.towardX - b.towardX)
+      .forEach((entry, k) => ports.set(entry.edge, node.x + (node.w * (k + 1)) / (list.length + 1)));
+    return ports;
+  };
+  const outPort = new Map<number, number>();
+  const inPort = new Map<number, number>();
+  for (const p of placedNodes) {
+    const outs = fwdIdx
+      .filter(i => edges[i].kaynak === p.id)
+      .map(i => ({ edge: i, towardX: centerOf(chainOf.get(i)![1]) }));
+    spreadPorts(outs, p).forEach((x, i) => outPort.set(i, x));
+    const ins = fwdIdx
+      .filter(i => edges[i].hedef === p.id)
+      .map(i => {
+        const chain = chainOf.get(i)!;
+        return { edge: i, towardX: centerOf(chain[chain.length - 2]) };
+      });
+    spreadPorts(ins, p).forEach((x, i) => inPort.set(i, x));
+  }
 
-    const isBack = dst.level <= src.level;
+  // İLERİ OKLAR: kartın altından satır boşluğuna iner, satırlar arasında S eğrisiyle
+  // geçer, atlanan satırları şerit noktasından dikey keser, hedefin üstüne girer.
+  const labeledOutCount = new Map<string, number>();
+  for (const i of fwdIdx) {
+    const e = edges[i];
+    const chain = chainOf.get(i)!;
+    const src = placedById.get(e.kaynak)!;
     const label = (e.etiket || '').trim();
-    const { badgeClass, strokeColor } = getEdgeBadgeStyle(label, isBack);
+    const { badgeClass, strokeColor } = getEdgeBadgeStyle(label, false);
 
-    if (!isBack) {
-      const x1 = src.x + src.w / 2;
-      const y1 = src.y + src.h;
-      const x2 = dst.x + dst.w / 2;
-      const y2 = dst.y;
-      const midY = (y1 + y2) / 2;
-      const path = `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
-      // Etiketi hedefin biraz üstünde konumlandır ki çoklu dallarda etiketler birbirine binmesin
-      const labelX = x1 === x2 ? x1 : x1 * 0.35 + x2 * 0.65;
-      const labelY = y1 === y2 ? y1 : y1 * 0.42 + y2 * 0.58;
-      forwardEdges.push({
-        key: `f-${idx}-${src.id}-${dst.id}`,
-        path,
-        label,
-        labelX,
-        labelY,
-        badgeClass,
-        strokeColor
-      });
-    } else {
-      const railX = backRailX + (backIdx % 3) * 14;
-      backIdx += 1;
-      const x1 = src.x + src.w;
-      const y1 = src.y + src.h / 2;
-      const x2 = dst.x + dst.w;
-      const y2 = dst.y + dst.h / 2;
-      const path = `M ${x1} ${y1} L ${railX - 10} ${y1} Q ${railX} ${y1} ${railX} ${y1 - 10} L ${railX} ${y2 + 10} Q ${railX} ${y2} ${railX - 10} ${y2} L ${x2} ${y2}`;
-      backEdges.push({
-        key: `b-${idx}-${src.id}-${dst.id}`,
-        path,
-        label: backIdx === 1 ? (label || '🔄 Tekrarla') : '',
-        labelX: railX,
-        labelY: (y1 + y2) / 2,
-        badgeClass,
-        strokeColor
-      });
+    let px = outPort.get(i)!;
+    let py = src.y + src.h;
+    let d = `M ${px} ${py}`;
+    if (rowBottom[src.level] > py + 0.5) {
+      d += ` L ${px} ${rowBottom[src.level]}`;
+      py = rowBottom[src.level];
     }
+    const firstGap = { x1: px, y1: py, x2: 0, y2: 0 };
+    for (let c = 1; c < chain.length; c++) {
+      const it = items.get(chain[c])!;
+      const isEnd = c === chain.length - 1;
+      const tx = isEnd ? inPort.get(i)! : centerOf(chain[c]);
+      const ty = rowTop[it.layer];
+      const my = (py + ty) / 2;
+      d += px === tx ? ` L ${tx} ${ty}` : ` C ${px} ${my}, ${tx} ${my}, ${tx} ${ty}`;
+      if (c === 1) {
+        firstGap.x2 = tx;
+        firstGap.y2 = ty;
+      }
+      px = tx;
+      py = ty;
+      if (!isEnd) {
+        d += ` L ${px} ${rowBottom[it.layer]}`;
+        py = rowBottom[it.layer];
+      }
+    }
+
+    // Dal etiketi: ilk satır boşluğundaki eğrinin 3/4'ünde (dalların birbirinden en çok
+    // ayrıldığı yer). Aynı karttan çıkan etiketler yine de yakınsa sırayla biraz yukarı alınır.
+    const nth = labeledOutCount.get(src.id) || 0;
+    if (label) labeledOutCount.set(src.id, nth + 1);
+    forwardEdges.push({
+      key: `f-${i}-${e.kaynak}-${e.hedef}`,
+      path: d,
+      label,
+      labelX: 0.15625 * firstGap.x1 + 0.84375 * firstGap.x2,
+      labelY: 0.296875 * firstGap.y1 + 0.703125 * firstGap.y2 - (nth % 2 === 0 ? 0 : 16),
+      badgeClass,
+      strokeColor
+    });
+  }
+
+  // GERİ DÖNÜŞ (DÖNGÜ) OKLARI: sağdaki raydan; aynı satırda sağda kart varsa kartın
+  // yanından değil, satırlar arasındaki boşluktan dolaşır.
+  const hasRealToRight = (p: PlacedNode) =>
+    rows[p.level].some(k => k !== p.id && items.get(k)!.real && items.get(k)!.x > p.x);
+  const railBase = maxRight + RAIL_GAP;
+  const RAIL_LABEL_GAP = 28;
+  const railSpans = new Map<string, number>(); // döngü anahtarı -> ray çizgisinin alt ucu (y)
+  let maxY = cursorY - GAP_Y + PAD_BOTTOM;
+  let lane = 0;
+  edges.forEach((e, i) => {
+    if (!isLoop[i]) return;
+    const src = placedById.get(e.kaynak)!;
+    const dst = placedById.get(e.hedef)!;
+    const railX = railBase + lane * LANE_STEP;
+    const label = (e.etiket || '').trim();
+    const { badgeClass, strokeColor } = getEdgeBadgeStyle(label, true);
+    const pts: Array<[number, number]> = [];
+
+    let exitY: number;
+    if (!hasRealToRight(src)) {
+      exitY = src.y + Math.min(src.h / 2, 40) + lane * 6;
+      pts.push([src.x + src.w, exitY], [railX, exitY]);
+    } else {
+      const ex = src.x + src.w - 16 - lane * 6;
+      exitY = rowBottom[src.level] + 14 + lane * 6;
+      pts.push([ex, src.y + src.h], [ex, exitY], [railX, exitY]);
+    }
+
+    let entryY: number;
+    if (!hasRealToRight(dst)) {
+      entryY = dst.y + Math.min(dst.h / 2, 40) - lane * 6;
+      if (dst.id === src.id) entryY = Math.max(dst.y + 10, exitY - 22);
+      pts.push([railX, entryY], [dst.x + dst.w, entryY]);
+    } else {
+      const tx = dst.x + dst.w - 16 - lane * 6;
+      entryY = Math.max(6, rowTop[dst.level] - 14 - lane * 6);
+      pts.push([railX, entryY], [tx, entryY], [tx, dst.y]);
+    }
+    maxY = Math.max(maxY, exitY + 14);
+
+    const key = `b-${i}-${e.kaynak}-${e.hedef}`;
+    railSpans.set(key, Math.max(exitY, entryY));
+    backEdges.push({
+      key,
+      path: roundedPath(pts),
+      label: label || (lane === 0 ? '🔄 Tekrarla' : ''),
+      labelX: railX,
+      labelY: (exitY + entryY) / 2,
+      badgeClass,
+      strokeColor
+    });
+    lane += 1;
   });
+
+  // Döngü etiketleri yan yana şeritlerde durduğu için üst üste binebilir (ör. eski biçimdeki
+  // iki "Tekrarla"): yukarıdan aşağı sırala, çok yaklaşanı kendi ray çizgisi üzerinde aşağı kaydır.
+  const railLabels = backEdges.filter(b => b.label).sort((a, b) => a.labelY - b.labelY);
+  for (let k = 1; k < railLabels.length; k++) {
+    const minY = railLabels[k - 1].labelY + RAIL_LABEL_GAP;
+    if (railLabels[k].labelY < minY) {
+      railLabels[k].labelY = Math.min(minY, railSpans.get(railLabels[k].key)! - 12);
+    }
+  }
+
+  const railRight = lane > 0 ? railBase + (lane - 1) * LANE_STEP + RIGHT_PAD : maxRight + PAD_X;
+  const totalWidth = Math.max(460, Math.ceil(railRight));
+  const totalHeight = Math.max(180, Math.ceil(maxY));
 
   const allLabeledEdges = [...forwardEdges, ...backEdges].filter(e => Boolean(e.label));
 
@@ -652,6 +900,25 @@ const graphLayout = computed(() => {
     allLabeledEdges
   };
 });
+
+// Diyagram ekrandan genişse (ör. telefonda) yatay kaydırmayı ilk adıma ortala;
+// yoksa ilk kart görünür alanın dışında kalıp ekran boş görünebiliyor.
+function centerOnFirstNode() {
+  const scroller = diagramRef.value?.parentElement;
+  const first = graphLayout.value.nodes[0];
+  if (!scroller || !first || scroller.scrollWidth <= scroller.clientWidth) return;
+  scroller.scrollLeft = Math.max(0, first.x + first.w / 2 - scroller.clientWidth / 2);
+}
+
+// Yeni diyagram çizildiğinde kartların gerçek yüksekliklerini ölç (yerleşim buna göre düzelir)
+watch(
+  () => [diagramRef.value, graphLayout.value.nodes.map(n => n.id).join('|')],
+  () => {
+    observeCards();
+    centerOnFirstNode();
+  },
+  { flush: 'post' }
+);
 
 const isVerificationHealthy = computed(() => {
   if (!props.verification) return true;

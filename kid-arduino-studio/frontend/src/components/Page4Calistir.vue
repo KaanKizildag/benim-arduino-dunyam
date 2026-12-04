@@ -910,6 +910,17 @@ function clearSerialMonitor() {
   serialLines.value = [];
 }
 
+/**
+ * Canlı değer kartlarını, grafik geçmişini ve kaydırıcı ayarlarını sıfırlar.
+ * Karta yeni kod gönderilirken çağrılır: eski koddan kalan değişkenler (ör. "Isik Degeri")
+ * yeni projenin kartları arasında kalmasın ve yeni projenin sensör adıyla gösterilmesin.
+ */
+function resetChannelData() {
+  channelValues.value = {};
+  channelHistory.value = {};
+  manualOverrides.value = {};
+}
+
 async function toggleSocketConnection() {
   if (isSocketConnected.value) {
     if (isWebSerialActive.value) {
@@ -927,6 +938,9 @@ async function toggleSocketConnection() {
 }
 
 async function triggerUpload() {
+  // Karta yeni kod gidiyor: önceki koddan kalan canlı değerleri ekrandan temizle
+  resetChannelData();
+
   // Yükleme öncesi açık Web Serial ve WebSocket bağlantılarını serbest bırak
   await disconnectWebSerial();
   if (activeSocket) {

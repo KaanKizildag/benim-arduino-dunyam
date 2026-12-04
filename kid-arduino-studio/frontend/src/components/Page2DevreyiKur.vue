@@ -152,7 +152,7 @@
 
     <!-- 2. ADIM SEÇİCİ VE İLERİ/GERİ KONTROLLERİ -->
     <div class="bg-white rounded-2xl p-2 sm:p-2.5 border-[2.5px] border-slate-900 shadow-[0_3px_0_#0f172a] flex items-center justify-between gap-2 overflow-x-auto">
-      <div class="flex items-center gap-1.5 overflow-x-auto py-0.5">
+      <div ref="stepStripRef" class="flex items-center gap-1.5 overflow-x-auto py-0.5">
         <button
           v-for="(wire, idx) in layoutResult.wires"
           :key="wire.id"
@@ -1214,6 +1214,22 @@ function prevStep() {
     currentStepIndex.value--;
   }
 }
+
+// Adım çubuğu sığmadığında seçili adım görünür dışında kalmasın: Önceki/Sonraki ya da
+// doğrudan tıklamayla adım değişince seçili adımı çubuğun ortasına kaydır.
+const stepStripRef = ref<HTMLElement | null>(null);
+
+function scrollActiveStepIntoView(smooth = true) {
+  const strip = stepStripRef.value;
+  const chip = strip?.children[currentStepIndex.value] as HTMLElement | undefined;
+  if (!strip || !chip || strip.scrollWidth <= strip.clientWidth) return;
+  const chipLeft = chip.getBoundingClientRect().left - strip.getBoundingClientRect().left + strip.scrollLeft;
+  const target = chipLeft - (strip.clientWidth - chip.offsetWidth) / 2;
+  strip.scrollTo({ left: Math.max(0, target), behavior: smooth ? 'smooth' : 'auto' });
+}
+
+watch(currentStepIndex, () => scrollActiveStepIntoView(), { flush: 'post' });
+watch(totalSteps, () => scrollActiveStepIntoView(false), { flush: 'post' });
 </script>
 
 <style scoped>
