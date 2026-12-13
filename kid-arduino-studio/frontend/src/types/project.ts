@@ -120,6 +120,12 @@ export interface SavedProjectEntry {
   is_preset: boolean;
   badge?: string;
   difficulty?: string;
+  status?: 'draft' | 'submitted' | 'approved' | string;
+  owner_student_id?: string | null;
+  owner_student_name?: string | null;
+  institution_id?: string | null;
+  class_id?: string | null;
+  teacher_note?: string | null;
   project: ProjeTasarimi;
 }
 
@@ -190,9 +196,10 @@ export interface ModelOption {
 export type ModelInfo = ModelOption;
 
 export interface ModelsResponse {
-  ollama_active: boolean;
+  ollama_active?: boolean;
   default_model: string;
   local_models: ModelOption[];
   cloud_models: ModelOption[];
-  configured_keys: Record<string, boolean>;
+  configured_keys?: Record<string, boolean>;
+  server_managed?: boolean;
 }

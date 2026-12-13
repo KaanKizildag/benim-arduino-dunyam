@@ -268,7 +268,8 @@ KESİN KURALLAR:
 1. SADECE İSTENEN PARÇALARI EKLE! Kullanıcının istemediği bileşenleri ekleme.
 2. ÇOKLU PARÇA VE GERİLİM BÖLÜCÜ:
    - 2 bacaklı LDR (wokwi-photoresistor) için MUTLAKA 10kΩ dirençle gerilim bölücü kur (ldr.1 -> 5V, ldr.2 -> uno.A*, ldr.2 -> r.1, r.2 -> GND).
-   - LED (wokwi-led) için seri 220Ω koruma direnci ekle.
+   - LED (wokwi-led) için seri 220Ω koruma direnci ekle; DC motorları doğrudan Arduino pinine değil sürücüye (L293D/L298N) bağla.
+   - DONANIM GÜVENLİĞİ: Kısa devre (5V-GND) veya zarar verici bağlantı asla önerme; devre tamamlandığında "guvenlik_notu" içinde "Öğretmenine kontrol ettir" uyarısını ver.
 3. Standart parça ve pin tanımları:
 __COMPONENT_DOCS__
 4. Güç bağlantıları: "to":"5V" veya "to":"GND". Arduino pinleri: "uno.D2".."uno.D13", "uno.A0".."uno.A5".

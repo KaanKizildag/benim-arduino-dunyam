@@ -9,10 +9,13 @@ from dotenv import load_dotenv
 
 # LiteLLM'in internete erişmeye çalışıp beklemesini önlemek için yerel maliyet haritasını kullan
 os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
-import litellm
 
-# Yeni nesil modeller (Gemini 3.8 vb.) temperature/top_p parametresi gönderildiğinde hata vermesin
-litellm.drop_params = True
+
+def _get_litellm():
+    import litellm
+    # Yeni nesil modeller (Gemini 3.8 vb.) temperature/top_p parametresi gönderildiğinde hata vermesin
+    litellm.drop_params = True
+    return litellm
 
 from schemas import (
     ProjeTasarimi,
@@ -1502,7 +1505,7 @@ Yukarıdaki hayali ve envanteri kullanarak standart Netlist şeması ile tam bir
 
 
 def generate_with_litellm(model_name: str, prompt: str, inventory: List[str], api_key: Optional[str] = None) -> ProjeTasarimi:
-    from litellm import completion
+    completion = _get_litellm().completion
 
     user_prompt = f"""KULLANICI PROJE HAYALİ:
 "{prompt}"
@@ -1584,9 +1587,22 @@ def generate_project_idea(
 generate_project_with_ai = generate_project_idea
 
 
-def fix_arduino_code(code: str, error: str, project_context: str = "", model: Optional[str] = None) -> str:
+def fix_arduino_code(
+    code: str,
+    error: str,
+    project_context: str = "",
+    model: Optional[str] = None,
+    api_key: Optional[str] = None,
+    ollama_url: Optional[str] = None,
+) -> str:
     """Derleme veya yükleme hatasını analiz edip düzelten kendini iyileştirme fonksiyonu."""
-    chosen_model = model or "gemini/gemini-2.5-flash"
+    chosen_model = (model or "").strip() or "ollama/qwen2.5-coder:1.5b"
+    active_ollama_url = (
+        ollama_url
+        or os.getenv("OLLAMA_API_BASE")
+        or os.getenv("OLLAMA_URL")
+        or "http://127.0.0.1:11434"
+    ).rstrip("/")
     prompt = f"""Aşağıdaki Arduino Uno kodunda derleme/yükleme hatası oluştu.
 LÜTFEN HATAYI DÜZELT VE SADECE DÜZELTİLMİŞ C++ ARDUINO KODUNU DÖNDÜR.
 Değişken, sabit ve fonksiyon adlarında Türkçe harf (ç, ğ, ı, İ, ö, ş, ü) KULLANMA; sadece İngilizce harf, rakam ve alt çizgi kullan.
@@ -1603,14 +1619,35 @@ PROJE BAĞLAMI:
 {project_context}
 """
     try:
-        import litellm
-        res = litellm.completion(
-            model=chosen_model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.1
-        )
-        out = res.choices[0].message.content.strip()
-        out = re.sub(r"^```(?:cpp)?\s*", "", out).strip()
+        if chosen_model.startswith("ollama/"):
+            clean_model = chosen_model.replace("ollama/", "", 1)
+            res = httpx.post(
+                f"{active_ollama_url}/api/generate",
+                json={
+                    "model": clean_model,
+                    "prompt": prompt,
+                    "stream": False,
+                    "options": {"temperature": 0.1},
+                },
+                timeout=90.0,
+            )
+            res.raise_for_status()
+            out = (res.json().get("response") or "").strip()
+        else:
+            litellm = _get_litellm()
+            completion_kwargs: Dict[str, Any] = {
+                "model": chosen_model,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.1,
+            }
+            if api_key:
+                completion_kwargs["api_key"] = api_key
+            res = litellm.completion(**completion_kwargs)
+            out = (res.choices[0].message.content or "").strip()
+
+        if not out:
+            return code
+        out = re.sub(r"^```(?:cpp|c\+\+|arduino|ino)?\s*", "", out, flags=re.IGNORECASE).strip()
         out = re.sub(r"```$", "", out).strip()
         return sanitize_arduino_identifiers(out)
     except Exception as e:
@@ -1619,91 +1656,11 @@ PROJE BAĞLAMI:
 
 
 # =========================================================
-# ADMIN AI LOG KAYIT SİSTEMİ (İSTEK & CEVAP İZLEYİCİ)
+# ADMIN AI LOG KAYIT SİSTEMİ (SQLite Repository Üzerinden)
 # =========================================================
+# record_ai_log, get_ai_logs ve clear_ai_logs fonksiyonları
+# app.repositories.ai_logs_repo modülünden merkezi olarak içe aktarılır.
 
-AI_LOGS_FILE = os.path.join(os.path.dirname(__file__), "ai_logs.json")
-AI_LOGS_MEMORY: List[AILogEntry] = []
-
-
-def _load_ai_logs_from_disk() -> None:
-    global AI_LOGS_MEMORY
-    if AI_LOGS_MEMORY:
-        return
-    if os.path.isfile(AI_LOGS_FILE):
-        try:
-            with open(AI_LOGS_FILE, "r", encoding="utf-8") as f:
-                raw_list = json.load(f)
-            if isinstance(raw_list, list):
-                AI_LOGS_MEMORY = [AILogEntry(**item) for item in raw_list[:100]]
-        except Exception:
-            AI_LOGS_MEMORY = []
-
-
-def record_ai_log(
-    stage: str,
-    model: str,
-    provider: str,
-    duration_ms: int,
-    status: str,
-    user_goal: str,
-    system_prompt: str,
-    user_prompt: str,
-    raw_response: str,
-    processed_output: Optional[Dict[str, Any]] = None,
-    notes: Optional[List[str]] = None,
-    prompt_tokens: Optional[int] = None,
-    completion_tokens: Optional[int] = None,
-    total_tokens: Optional[int] = None
-) -> AILogEntry:
-    """Yapay zekaya gönderilen her isteği ve alınan her cevabı Admin ekranı için kaydeder."""
-    _load_ai_logs_from_disk()
-    tot = total_tokens
-    if tot is None and (prompt_tokens is not None or completion_tokens is not None):
-        tot = (prompt_tokens or 0) + (completion_tokens or 0)
-
-    entry = AILogEntry(
-        id=f"log_{int(time.time() * 1000)}_{uuid.uuid4().hex[:4]}",
-        timestamp=time.strftime("%d.%m.%Y %H:%M:%S"),
-        stage=stage,
-        model=model,
-        provider=provider,
-        duration_ms=duration_ms,
-        status=status,
-        user_goal=user_goal,
-        system_prompt=system_prompt,
-        user_prompt=user_prompt,
-        raw_response=raw_response,
-        processed_output=processed_output,
-        notes=notes or [],
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
-        total_tokens=tot
-    )
-    AI_LOGS_MEMORY.insert(0, entry)
-    del AI_LOGS_MEMORY[100:]
-    try:
-        with open(AI_LOGS_FILE, "w", encoding="utf-8") as f:
-            json.dump([e.model_dump() for e in AI_LOGS_MEMORY], f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"[AI Log] Disk yazma hatası: {e}")
-    return entry
-
-
-def get_ai_logs() -> List[AILogEntry]:
-    _load_ai_logs_from_disk()
-    return AI_LOGS_MEMORY
-
-
-def clear_ai_logs() -> bool:
-    global AI_LOGS_MEMORY
-    AI_LOGS_MEMORY = []
-    if os.path.isfile(AI_LOGS_FILE):
-        try:
-            os.remove(AI_LOGS_FILE)
-        except Exception:
-            pass
-    return True
 
 
 # =========================================================
@@ -2242,7 +2199,7 @@ def repair_circuit_with_llm(
                     print(f"[Circuit Repair AI] Ollama repair çağrısı hatası: {e}")
             else:
                 try:
-                    from litellm import completion
+                    completion = _get_litellm().completion
                     resp = completion(
                         model=chosen_model,
                         messages=[
@@ -2349,7 +2306,7 @@ Yukarıdaki isteğe göre SADECE istenen parçaları içeren `netlist` (componen
                 api_key = os.getenv("ANTHROPIC_API_KEY")
         if api_key:
             try:
-                from litellm import completion
+                completion = _get_litellm().completion
                 response = completion(
                     model=chosen_model,
                     messages=[
@@ -2457,7 +2414,7 @@ Yukarıdaki isteğe göre SADECE istenen parçaları içeren `netlist` (componen
             akis_adimlari=None,
             akis_diyagrami=flow_obj,
             arduino_kodu=raw_code,
-            guvenlik_notu="Parçaları breadboard pinlerine dikkatlice yerleştir.",
+            guvenlik_notu="Parçaları breadboard pinlerine dikkatlice yerleştir. Devreyi çalıştırmadan önce bağlantılarını öğretmenine kontrol ettir!",
             uyarilar=circuit_warnings + list(report.warnings) + bag_warnings,
             verification=report
         )
@@ -2849,7 +2806,7 @@ Yukarıdaki isteğe göre SADECE istenen parçaları içeren `netlist` (componen
             if not api_key:
                 raise RuntimeError(f"Seçilen bulut modeli ('{chosen_model}') için API anahtarı girilmemiş.")
 
-            from litellm import completion
+            completion = _get_litellm().completion
             stream_resp = completion(
                 model=chosen_model,
                 messages=[
@@ -2970,7 +2927,7 @@ Yukarıdaki isteğe göre SADECE istenen parçaları içeren `netlist` (componen
             akis_adimlari=None,
             akis_diyagrami=flow_obj,
             arduino_kodu=raw_code,
-            guvenlik_notu="Parçaları breadboard pinlerine dikkatlice yerleştir.",
+            guvenlik_notu="Parçaları breadboard pinlerine dikkatlice yerleştir. Devreyi çalıştırmadan önce bağlantılarını öğretmenine kontrol ettir!",
             uyarilar=circuit_warnings + list(report.warnings) + bag_warnings,
             verification=report
         )
@@ -3259,6 +3216,7 @@ Yukarıdaki mevcut projeyi, kullanıcının revizyon isteğine göre güncelle. 
                         except Exception:
                             continue
         else:
+            litellm = _get_litellm()
             stream_resp = litellm.completion(
                 model=chosen_model,
                 messages=[
@@ -3541,7 +3499,7 @@ Sadece yukarıdaki istekte belirtilen parçaları kullanarak Netlist JSON üret.
                 api_key = os.getenv("ANTHROPIC_API_KEY")
         if api_key:
             try:
-                from litellm import completion
+                completion = _get_litellm().completion
                 response = completion(
                     model=chosen_model,
                     messages=[
@@ -3789,7 +3747,7 @@ Yukarıdaki kablolamaya uygun `akis_adimlari` ve `arduino_kodu` alanlarını iç
                 api_key = os.getenv("ANTHROPIC_API_KEY")
         if api_key:
             try:
-                from litellm import completion
+                completion = _get_litellm().completion
                 response = completion(
                     model=chosen_model,
                     messages=[
@@ -3881,92 +3839,8 @@ Yukarıdaki kablolamaya uygun `akis_adimlari` ve `arduino_kodu` alanlarını iç
 
 
 # =========================================================
-# PROJELERİM (YALNIZCA KULLANICININ KURGULADIĞI PROJELER)
+# PROJELERİM (SQLite Repository Üzerinden Merkezi Yönetim)
 # =========================================================
+# get_saved_projects, save_project_entry ve delete_saved_project
+# app.repositories.projects_repo modülünden merkezi olarak içe aktarılır.
 
-SAVED_PROJECTS_FILE = os.path.join(os.path.dirname(__file__), "saved_projects.json")
-PRESET_IDS_TO_EXCLUDE = {"gece_lambasi", "park_sensoru", "trafik_isiklari", "buton_servo"}
-
-
-def get_saved_projects() -> List[SavedProjectEntry]:
-    """Yalnızca kullanıcının kurguladığı kayıtlı projeleri döner (Örnek projeler kaldırıldı)."""
-    user_entries: List[SavedProjectEntry] = []
-
-    if os.path.isfile(SAVED_PROJECTS_FILE):
-        try:
-            with open(SAVED_PROJECTS_FILE, "r", encoding="utf-8") as f:
-                raw_list = json.load(f)
-            if isinstance(raw_list, list):
-                for item in raw_list:
-                    try:
-                        entry = SavedProjectEntry(**item)
-                        # Geriye uyumluluk: eski 4 alanlı akis_adimlari'yı AkisDiyagrami'na çevir
-                        if entry.project.akis_diyagrami is None and entry.project.akis_adimlari is not None:
-                            comps = (
-                                [c.model_dump() for c in entry.project.netlist.components]
-                                if entry.project.netlist
-                                else []
-                            )
-                            entry.project.akis_diyagrami = legacy_akis_to_diyagram(
-                                entry.project.akis_adimlari.model_dump(), comps
-                            )
-                        if not entry.is_preset and entry.id not in PRESET_IDS_TO_EXCLUDE:
-                            user_entries.append(entry)
-                    except Exception:
-                        continue
-        except Exception as e:
-            print(f"[Projelerim] Kayıtlı projeler okunamadı: {e}")
-
-    return user_entries
-
-
-def save_project_entry(
-    project: ProjeTasarimi,
-    prompt: str = "",
-    project_id: Optional[str] = None,
-    badge: str = "AI Tasarımım ✨"
-) -> SavedProjectEntry:
-    """Yeni kurgulanan veya güncellenen bir projeyi Projelerim listesine kaydeder."""
-    existing = get_saved_projects()
-    pid = project_id or f"proj_{int(time.time() * 1000)}_{uuid.uuid4().hex[:4]}"
-
-    if project.netlist and not project.verification:
-        _, _, report = verify_logic_against_wiring(
-            netlist=project.netlist,
-            raw_akis=project.akis_adimlari.model_dump() if project.akis_adimlari else {},
-            raw_code=project.arduino_kodu
-        )
-        project.verification = report
-
-    new_entry = SavedProjectEntry(
-        id=pid,
-        created_at=time.strftime("%d.%m.%Y %H:%M"),
-        prompt=prompt or project.proje_adi,
-        is_preset=False,
-        badge=badge,
-        difficulty="Özel Kurgu",
-        project=project
-    )
-
-    updated_user_list = [new_entry] + [e for e in existing if e.id != pid]
-    try:
-        with open(SAVED_PROJECTS_FILE, "w", encoding="utf-8") as f:
-            json.dump([e.model_dump(by_alias=True) for e in updated_user_list[:50]], f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"[Projelerim] Proje kaydedilemedi: {e}")
-
-    return new_entry
-
-
-def delete_saved_project(project_id: str) -> bool:
-    """Kullanıcının kaydettiği bir projeyi siler."""
-    existing = get_saved_projects()
-    filtered = [e for e in existing if e.id != project_id]
-    if len(filtered) == len(existing):
-        return False
-    try:
-        with open(SAVED_PROJECTS_FILE, "w", encoding="utf-8") as f:
-            json.dump([e.model_dump(by_alias=True) for e in filtered], f, ensure_ascii=False, indent=2)
-        return True
-    except Exception:
-        return False

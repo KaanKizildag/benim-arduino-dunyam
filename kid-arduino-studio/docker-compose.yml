@@ -9,12 +9,14 @@ services:
     environment:
       - PORT=8001
       - OLLAMA_API_BASE=http://host.docker.internal:11434
+      - DATABASE_URL=sqlite:////app/data/kid_arduino.db
+      - MEDIA_STORAGE_DIR=/app/data/media_vault
+      - CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
     env_file:
       - path: ./backend/.env
         required: false
     volumes:
-      - ./backend/saved_projects.json:/app/saved_projects.json
-      - ./backend/ai_logs.json:/app/ai_logs.json
+      - ./backend/data:/app/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped

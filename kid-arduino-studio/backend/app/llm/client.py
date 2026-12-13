@@ -8,9 +8,15 @@ import json
 import logging
 from typing import Dict, Any, List, Optional, Tuple, Iterator
 import httpx
-from litellm import completion
 
 from app.config import get_api_key_for_model, OLLAMA_BASE_URL
+
+
+def _litellm_completion(**kwargs):
+    os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+    import litellm
+    litellm.drop_params = True
+    return litellm.completion(**kwargs)
 
 logger = logging.getLogger("kid-arduino-studio.llm")
 
@@ -91,7 +97,7 @@ def call_llm(
     if response_format:
         call_kwargs["response_format"] = response_format
 
-    resp = completion(**call_kwargs)
+    resp = _litellm_completion(**call_kwargs)
     content = resp.choices[0].message.content or ""
     
     prompt_tokens = 0
@@ -166,7 +172,7 @@ def stream_llm(
     if not resolved_key:
         raise RuntimeError(f"Seçilen model ('{model}') için API anahtarı bulunamadı. Lütfen .env dosyasını kontrol edin.")
 
-    stream_resp = completion(
+    stream_resp = _litellm_completion(
         model=model,
         messages=messages,
         temperature=temperature,

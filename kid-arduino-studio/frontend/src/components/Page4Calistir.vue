@@ -1,6 +1,20 @@
 <template>
   <div class="w-full max-w-6xl mx-auto flex-1 flex flex-col gap-3.5 py-2.5 sm:py-4 px-2 sm:px-4 select-none">
 
+    <!-- 0. YÜKLEME ÖNCESİ DONANIM GÜVENLİK UYARISI: ÖĞRETMENİNE KONTROL ETTİR -->
+    <div class="bg-[#fef08a] rounded-2xl px-4 py-2.5 border-2 border-slate-900 shadow-[0_3px_0_#0f172a] flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold text-slate-900">
+      <div class="flex items-center gap-2">
+        <span class="text-lg">👩‍🏫</span>
+        <span>
+          <strong>Yükleme Öncesi Son Kontrol:</strong> Karta kod yüklemeden önce breadboard kablolarını
+          <strong class="underline decoration-rose-600">Öğretmenine Kontrol Ettirdin mi?</strong> Kısa devre olmadığından emin olduktan sonra çalıştır! 🚀
+        </span>
+      </div>
+      <span class="px-2.5 py-1 rounded-xl bg-white border border-slate-900 text-[10px] font-black text-emerald-800">
+        🛡️ Güvenli Atölye
+      </span>
+    </div>
+
     <!-- 1. ÜST BAR: DONANIM PORT SEÇİMİ + DEVREYİ ÇALIŞTIR (KARTA YÜKLE) BUTONU -->
     <div class="bg-white rounded-3xl p-3.5 sm:p-4 border-[3px] border-slate-900 shadow-[0_5px_0_#0f172a] flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
       <!-- Sol: Port ve Kart Durumu -->
@@ -398,6 +412,7 @@ const emit = defineEmits<{
   (e: 'prev-page'): void;
   (e: 'refresh-ports'): void;
   (e: 'upload', port: string): void;
+  (e: 'webserial-result', result: UploadResult): void;
 }>();
 
 interface SerialLineItem {
@@ -1001,9 +1016,8 @@ function connectBackendWebSocket(portAddress: string) {
   try {
     const loc = window.location;
     const wsProto = loc.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = loc.port === '5173'
-      ? `${wsProto}//${loc.host}/ws/serial?port=${encodeURIComponent(portAddress)}&baudrate=${baudRate.value}`
-      : `${wsProto}//127.0.0.1:8001/ws/serial?port=${encodeURIComponent(portAddress)}&baudrate=${baudRate.value}`;
+    const isLocalHost = loc.hostname === 'localhost' || loc.hostname === '127.0.0.1';
+    const wsUrl = `${wsProto}//${loc.host}/ws/serial?port=${encodeURIComponent(portAddress)}&baudrate=${baudRate.value}`;
 
     let triedDirect = false;
 
@@ -1036,7 +1050,7 @@ function connectBackendWebSocket(portAddress: string) {
       };
 
       activeSocket.onerror = () => {
-        if (!triedDirect && loc.port === '5173') {
+        if (!triedDirect && isLocalHost && loc.port !== '8001') {
           triedDirect = true;
           const directUrl = `${wsProto}//127.0.0.1:8001/ws/serial?port=${encodeURIComponent(portAddress)}&baudrate=${baudRate.value}`;
           tryConnect(directUrl);
@@ -1187,9 +1201,20 @@ watch(
 
           statusMessage.value = 'Yükleme Tamamlandı! Kart çalışıyor 🎉';
           appendSerialLine(`[YÜKLEME BAŞARILI] Tebrikler! Kodun başarıyla Arduino Uno kartına yüklendi ve çalışıyor! 🚀🎉`, 'system');
+          emit('webserial-result', {
+            success: true,
+            status: 'WEBSERIAL_UPLOAD_SUCCESS',
+            message: 'Tebrikler! Kodun Web Serial üzerinden doğrudan Arduino Uno kartına yüklendi ve çalışıyor! 🚀🎉',
+          });
         } catch (flashErr: any) {
           statusMessage.value = 'Web Serial yükleme hatası';
           appendSerialLine(`[WEB SERIAL YAZMA HATASI] ${flashErr?.message || flashErr}`, 'system');
+          emit('webserial-result', {
+            success: false,
+            status: 'WEBSERIAL_UPLOAD_ERROR',
+            message: 'Web Serial üzerinden Arduino Uno kartına yazılırken bir sorun oluştu. USB kablosunu ve seçili portu kontrol et!',
+            error: String(flashErr?.message || flashErr),
+          });
         } finally {
           isFlashingWebSerial.value = false;
         }
@@ -1201,6 +1226,11 @@ watch(
       } else {
         isFlashingWebSerial.value = false;
         appendSerialLine('[UYARI] Kod derlendi fakat Web Serial kartı seçilmemiş. "🔌 Kart Eşle" butonuna basarak Arduino kartınızı seçin.', 'system');
+        emit('webserial-result', {
+          success: false,
+          status: 'NO_WEBSERIAL_PORT',
+          message: 'Kod başarıyla derlendi ancak bağlı bir Arduino portu bulunamadı. Yukarıdan "🔌 Kart Eşle" butonuna basarak kartını seçip tekrar dene!',
+        });
       }
       return;
     }
