@@ -12,6 +12,8 @@ import type {
   ClassRosterResponse,
   MediaItem,
   NotificationItem,
+  PairingCodeSummary,
+  StudentParentsResponse,
 } from '../types/auth';
 
 export interface SSEEvent {
@@ -205,6 +207,50 @@ export const api = {
     return data;
   },
 
+  async loginIndividualStudent(payload: {
+    username: string;
+    pin: string;
+  }): Promise<{ csrf_token: string; user: AuthUser }> {
+    const data = await apiFetch<{ csrf_token: string; user: AuthUser }>('/api/auth/student-individual-login', {
+      method: 'POST',
+      body: payload,
+      skipAuthRedirect: true,
+    });
+    setClientCsrfToken(data.csrf_token);
+    return data;
+  },
+
+  async registerIndividualStudent(payload: {
+    display_name: string;
+    username: string;
+    pin: string;
+    avatar?: string;
+  }): Promise<{ csrf_token: string; user: AuthUser }> {
+    const data = await apiFetch<{ csrf_token: string; user: AuthUser }>('/api/auth/register-student', {
+      method: 'POST',
+      body: payload,
+      skipAuthRedirect: true,
+    });
+    setClientCsrfToken(data.csrf_token);
+    return data;
+  },
+
+  async registerIndividualParent(payload: {
+    display_name: string;
+    email: string;
+    password: string;
+    username?: string;
+    avatar?: string;
+  }): Promise<{ csrf_token: string; user: AuthUser }> {
+    const data = await apiFetch<{ csrf_token: string; user: AuthUser }>('/api/auth/register-parent', {
+      method: 'POST',
+      body: payload,
+      skipAuthRedirect: true,
+    });
+    setClientCsrfToken(data.csrf_token);
+    return data;
+  },
+
   async logout(): Promise<void> {
     await apiFetch('/api/auth/logout', { method: 'POST', skipAuthRedirect: true });
     setClientCsrfToken('');
@@ -231,6 +277,22 @@ export const api = {
   async getStudentInventory(): Promise<string[]> {
     const data = await apiFetch<{ inventory: string[] }>('/api/student/my-inventory');
     return data.inventory || [];
+  },
+
+  async saveStudentInventory(inventory: string[]): Promise<string[]> {
+    const data = await apiFetch<{ inventory: string[] }>('/api/student/my-inventory', {
+      method: 'PUT',
+      body: { inventory },
+    });
+    return data.inventory || [];
+  },
+
+  async generateStudentPairingCode(): Promise<PairingCodeSummary> {
+    return apiFetch<PairingCodeSummary>('/api/student/pairing-code', { method: 'POST' });
+  },
+
+  async getStudentParents(): Promise<StudentParentsResponse> {
+    return apiFetch<StudentParentsResponse>('/api/student/parents');
   },
 
   async getSavedProjects(): Promise<SavedProjectEntry[]> {
@@ -440,7 +502,9 @@ export const api = {
     children: Array<{
       student_id: string;
       display_name: string;
+      username?: string | null;
       avatar: string;
+      account_type?: string;
       relation_label: string;
       consent_active: boolean;
       consent_version?: string | null;
@@ -449,6 +513,61 @@ export const api = {
     }>;
   }> {
     return apiFetch('/api/parent/children');
+  },
+
+  async createIndividualChild(payload: {
+    display_name: string;
+    username: string;
+    pin: string;
+    avatar?: string;
+    relation_label?: string;
+  }) {
+    return apiFetch('/api/parent/children', { method: 'POST', body: payload });
+  },
+
+  async linkIndividualStudentByCode(pairingCode: string, relationLabel = 'Veli') {
+    return apiFetch('/api/parent/link-student', {
+      method: 'POST',
+      body: { pairing_code: pairingCode, relation_label: relationLabel },
+    });
+  },
+
+  async unlinkIndividualChild(studentId: string) {
+    return apiFetch(`/api/parent/children/${encodeURIComponent(studentId)}/unlink`, {
+      method: 'DELETE',
+    });
+  },
+
+  async resetIndividualChildPin(
+    studentId: string,
+    newPin?: string
+  ): Promise<{ student_id: string; display_name: string; username?: string | null; new_pin: string }> {
+    return apiFetch(`/api/parent/children/${encodeURIComponent(studentId)}/reset-pin`, {
+      method: 'POST',
+      body: newPin ? { new_pin: newPin } : {},
+    });
+  },
+
+  async sendParentProjectFeedback(projectId: string, parentNote: string): Promise<SavedProjectEntry> {
+    return apiFetch<SavedProjectEntry>(`/api/parent/projects/${encodeURIComponent(projectId)}/feedback`, {
+      method: 'POST',
+      body: { parent_note: parentNote },
+    });
+  },
+
+  async getIndividualChildInventory(studentId: string): Promise<string[]> {
+    const data = await apiFetch<{ inventory: string[] }>(
+      `/api/parent/children/${encodeURIComponent(studentId)}/inventory`
+    );
+    return data.inventory || [];
+  },
+
+  async updateIndividualChildInventory(studentId: string, inventory: string[]): Promise<string[]> {
+    const data = await apiFetch<{ inventory: string[] }>(
+      `/api/parent/children/${encodeURIComponent(studentId)}/inventory`,
+      { method: 'PUT', body: { inventory } }
+    );
+    return data.inventory || [];
   },
 
   async grantConsent(studentId: string, version: string, text: string) {

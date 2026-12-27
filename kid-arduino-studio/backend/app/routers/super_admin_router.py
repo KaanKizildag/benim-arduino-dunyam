@@ -262,12 +262,47 @@ def aggregate_usage_stats_endpoint(
         for iid, msgs, projs, toks in usage_rows
     ]
 
+    # Bireysel (B2C) agregre, kişisel veri içermeyen sayaçlar
+    ind_students_count = db.execute(
+        select(func.count(User.id)).where(
+            User.account_type == "individual",
+            User.institution_id.is_(None),
+            User.role == "student",
+        )
+    ).scalar() or 0
+    ind_parents_count = db.execute(
+        select(func.count(User.id)).where(
+            User.account_type == "individual",
+            User.institution_id.is_(None),
+            User.role == "parent",
+        )
+    ).scalar() or 0
+    ind_projects_count = db.execute(
+        select(func.count(Project.id)).where(Project.institution_id.is_(None))
+    ).scalar() or 0
+    ind_usage_row = db.execute(
+        select(
+            func.sum(UsageCounter.messages_count),
+            func.sum(UsageCounter.projects_count),
+            func.sum(UsageCounter.tokens_used),
+        ).where(UsageCounter.tenant_key == "individual")
+    ).first()
+    ind_usage = {
+        "total_messages": int((ind_usage_row[0] if ind_usage_row else 0) or 0),
+        "total_projects_generated": int((ind_usage_row[1] if ind_usage_row else 0) or 0),
+        "total_tokens": int((ind_usage_row[2] if ind_usage_row else 0) or 0),
+    }
+
     return {
         "institutions_total": total_insts,
         "institutions_active": active_insts,
         "projects_total_count": total_projects,
         "users_by_role": role_counts,
         "institution_usage": inst_usage,
+        "individual_students_count": int(ind_students_count),
+        "individual_parents_count": int(ind_parents_count),
+        "individual_projects_count": int(ind_projects_count),
+        "individual_usage": ind_usage,
     }
 
 

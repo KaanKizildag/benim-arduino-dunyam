@@ -39,20 +39,60 @@ def project_row_to_entry(row: Project, owner_name: Optional[str] = None) -> Save
         institution_id=row.institution_id,
         class_id=row.class_id,
         teacher_note=row.teacher_note,
+        parent_note=row.parent_note,
         project=proj,
     )
 
 
+def _is_individual_actor(actor: User) -> bool:
+    return actor.account_type == "individual" and actor.institution_id is None
+
+
 def get_saved_projects_for_user(db: Session, actor: User) -> List[SavedProjectEntry]:
     """
-    Merkezi kurum ve rol izolasyonlu proje listeleme:
-    - student: yalnız kendi projeleri (institution_id + owner_student_id)
+    Merkezi kurum, bireysel hesap ve rol izolasyonlu proje listeleme:
+    - kurumsal student: yalnız kendi projeleri (institution_id + owner_student_id)
+    - bireysel student: yalnız kendi kurumsuz projeleri (institution_id IS NULL + owner_student_id)
     - teacher: yalnız atandığı sınıflardaki öğrencilerin projeleri (institution_id + class_teachers/class_students)
     - school_admin / school_staff: kendi kurumundaki tüm projeler (institution_id)
-    - parent: yalnız eşleştiği çocukların paylaşılan/onaylı (submitted/approved) projeleri (institution_id + parent_students)
+    - kurumsal parent: yalnız eşleştiği kurumsal çocukların paylaşılan/onaylı projeleri
+    - bireysel parent: yalnız eşleştiği bireysel çocukların paylaşılan/onaylı projeleri
     - super_admin: proje içeriklerine erişemez (boş / endpoint'te 403)
     """
-    if actor.role == "super_admin" or not actor.institution_id:
+    if actor.role == "super_admin":
+        return []
+
+    if _is_individual_actor(actor):
+        stmt = (
+            select(Project, User.display_name)
+            .join(User, User.id == Project.owner_student_id)
+            .where(Project.institution_id.is_(None))
+            .order_by(desc(Project.updated_at))
+        )
+        if actor.role == "student":
+            stmt = stmt.where(Project.owner_student_id == actor.id)
+        elif actor.role == "parent":
+            child_ids = select(ParentStudent.student_id).where(
+                ParentStudent.institution_id.is_(None),
+                ParentStudent.parent_id == actor.id,
+            )
+            stmt = stmt.where(
+                Project.owner_student_id.in_(child_ids),
+                Project.status.in_(("submitted", "approved")),
+            )
+        else:
+            return []
+
+        rows = db.execute(stmt).all()
+        entries: List[SavedProjectEntry] = []
+        for proj_row, owner_name in rows:
+            try:
+                entries.append(project_row_to_entry(proj_row, owner_name=owner_name))
+            except Exception:
+                continue
+        return entries
+
+    if not actor.institution_id:
         return []
 
     stmt = (
@@ -100,10 +140,37 @@ def get_saved_projects_for_user(db: Session, actor: User) -> List[SavedProjectEn
 
 def get_scoped_project_or_none(db: Session, actor: User, project_id: str) -> Optional[Project]:
     """
-    Tekil proje erişim kontrolü. Başka kurumun veya yetkisiz sınıf/öğrencinin projesine
-    erişilmek istendiğinde None döner (endpoint 404 döndürerek varlık sızdırmaz).
+    Tekil proje erişim kontrolü. Başka kurumun, bireysel/kurumsal sınır ötesinin veya yetkisiz
+    sınıf/öğrencinin projesine erişilmek istendiğinde None döner (endpoint 404 döndürerek varlık sızdırmaz).
     """
-    if actor.role == "super_admin" or not actor.institution_id:
+    if actor.role == "super_admin":
+        return None
+
+    if _is_individual_actor(actor):
+        proj = db.execute(
+            select(Project).where(
+                Project.id == project_id,
+                Project.institution_id.is_(None),
+            )
+        ).scalar_one_or_none()
+        if not proj:
+            return None
+        if actor.role == "student":
+            return proj if proj.owner_student_id == actor.id else None
+        if actor.role == "parent":
+            linked = db.execute(
+                select(ParentStudent.id).where(
+                    ParentStudent.institution_id.is_(None),
+                    ParentStudent.parent_id == actor.id,
+                    ParentStudent.student_id == proj.owner_student_id,
+                )
+            ).first()
+            if not linked or proj.status not in ("submitted", "approved"):
+                return None
+            return proj
+        return None
+
+    if not actor.institution_id:
         return None
 
     proj = db.execute(
@@ -160,19 +227,22 @@ def save_student_project(
     status: Optional[str] = None,
 ) -> Optional[SavedProjectEntry]:
     """
-    Öğrencinin kendi projesini oluşturur veya günceller.
-    Başka bir öğrencinin veya başka kurumun project_id'si verilirse None döner (404).
+    Öğrencinin kendi projesini oluşturur veya günceller (kurumsal ve bireysel).
+    Başka bir öğrencinin veya sınır dışı project_id verilirse None döner (404).
     """
-    if not student.institution_id:
+    is_ind = _is_individual_actor(student)
+    if not is_ind and not student.institution_id:
         return None
 
-    enrollment = db.execute(
-        select(ClassStudent.class_id).where(
-            ClassStudent.institution_id == student.institution_id,
-            ClassStudent.student_id == student.id,
-        )
-    ).first()
-    class_id = enrollment[0] if enrollment else None
+    class_id: Optional[str] = None
+    if not is_ind and student.institution_id:
+        enrollment = db.execute(
+            select(ClassStudent.class_id).where(
+                ClassStudent.institution_id == student.institution_id,
+                ClassStudent.student_id == student.id,
+            )
+        ).first()
+        class_id = enrollment[0] if enrollment else None
 
     serialized = json.dumps(project.model_dump(by_alias=True), ensure_ascii=False)
 
@@ -194,7 +264,7 @@ def save_student_project(
     eff_status = status if status in ("draft", "submitted") else "draft"
     row = Project(
         id=pid,
-        institution_id=student.institution_id,
+        institution_id=None if is_ind else student.institution_id,
         owner_student_id=student.id,
         class_id=class_id,
         title=project.proje_adi or "Arduino Projem",
@@ -211,7 +281,23 @@ def save_student_project(
 
 
 def delete_student_project(db: Session, actor: User, project_id: str) -> bool:
-    """Yalnızca proje sahibi öğrenci (veya kurum müdürü) silebilir; aksi halde False (404)."""
+    """Yalnızca proje sahibi öğrenci (veya kurumsal ise kurum müdürü) silebilir; aksi halde False (404)."""
+    if _is_individual_actor(actor):
+        if actor.role != "student":
+            return False
+        proj = db.execute(
+            select(Project).where(
+                Project.id == project_id,
+                Project.institution_id.is_(None),
+                Project.owner_student_id == actor.id,
+            )
+        ).scalar_one_or_none()
+        if not proj:
+            return False
+        db.delete(proj)
+        db.flush()
+        return True
+
     if not actor.institution_id:
         return False
     proj = db.execute(

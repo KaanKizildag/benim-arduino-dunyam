@@ -140,6 +140,19 @@
             <p class="text-xs text-slate-600 font-bold line-clamp-2 leading-relaxed">
               "{{ entry.prompt || entry.project.karsilama_mesaji }}"
             </p>
+            <!-- Veli veya Öğretmen Notu -->
+            <div
+              v-if="entry.parent_note"
+              class="mt-2 p-2.5 rounded-2xl bg-pink-50 border-2 border-pink-300 text-[11px] font-bold text-pink-950"
+            >
+              💌 <strong>Velinden Not:</strong> {{ entry.parent_note }}
+            </div>
+            <div
+              v-if="entry.teacher_note"
+              class="mt-2 p-2.5 rounded-2xl bg-emerald-50 border-2 border-emerald-300 text-[11px] font-bold text-emerald-950"
+            >
+              👩‍🏫 <strong>Öğretmen Notu:</strong> {{ entry.teacher_note }}
+            </div>
           </div>
 
           <!-- Orta: Bileşen ve Bağlantı Özeti -->
@@ -159,6 +172,34 @@
               >
                 {{ comp.label }}
               </span>
+            </div>
+          </div>
+
+          <!-- Bireysel Öğrenci İçin Devre Fotoğraf/Video Paylaşımı (KVKK Veli Rızasına Bağlı) -->
+          <div v-if="isIndividualStudent && !entry.is_preset" class="pt-0.5">
+            <div v-if="hasActiveConsent" class="flex items-center gap-2">
+              <label
+                class="flex-1 py-2 px-3 rounded-2xl bg-amber-100 hover:bg-amber-200 border-2 border-slate-900 shadow-[0_2px_0_#0f172a] text-[11px] font-black text-slate-900 cursor-pointer flex items-center justify-center gap-1.5 transition"
+              >
+                <span>📸</span>
+                <span>{{ uploadingProjectId === entry.id ? 'Yükleniyor...' : 'Devre Fotoğrafı / Videosu Ekle' }}</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,video/mp4,video/webm"
+                  class="hidden"
+                  :disabled="uploadingProjectId === entry.id"
+                  @change="onFileSelected(entry.id, $event)"
+                />
+              </label>
+            </div>
+            <div
+              v-else
+              class="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-300 text-[10px] font-bold text-slate-600 text-center"
+            >
+              🔒 Fotoğraf/video eklemek için velinin KVKK açık rızasını onaylaması gerekir.
+            </div>
+            <div v-if="uploadStatusByProject[entry.id]" class="mt-1 text-[11px] font-black text-emerald-700 text-center">
+              {{ uploadStatusByProject[entry.id] }}
             </div>
           </div>
 
@@ -204,12 +245,15 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
+import { api } from '../api/client';
 import type { SavedProjectEntry } from '../types/project';
 
 const props = defineProps<{
   isOpen: boolean;
   projects: SavedProjectEntry[];
   activeProjectId?: string;
+  isIndividualStudent?: boolean;
+  hasActiveConsent?: boolean;
 }>();
 
 defineEmits<{
@@ -221,6 +265,25 @@ defineEmits<{
 
 const activeFilter = ref<'all'>('all');
 const searchQuery = ref('');
+const uploadingProjectId = ref<string | null>(null);
+const uploadStatusByProject = ref<Record<string, string>>({});
+
+async function onFileSelected(projectId: string, ev: Event) {
+  const input = ev.target as HTMLInputElement | null;
+  const file = input?.files?.[0];
+  if (!file) return;
+  uploadingProjectId.value = projectId;
+  uploadStatusByProject.value[projectId] = '';
+  try {
+    await api.uploadProjectMedia(projectId, file, 'Evde kurduğum devre!');
+    uploadStatusByProject.value[projectId] = '✅ Fotoğraf/video velinle paylaşıldı! (EXIF verileri temizlendi)';
+  } catch (err: any) {
+    uploadStatusByProject.value[projectId] = `⚠️ ${err?.message || 'Medya yüklenemedi.'}`;
+  } finally {
+    uploadingProjectId.value = null;
+    if (input) input.value = '';
+  }
+}
 
 const filterTabs = computed(() => {
   const allCount = props.projects.length;

@@ -57,6 +57,7 @@ from app.routers.school_router import router as school_router
 from app.routers.teacher_router import router as teacher_router
 from app.routers.super_admin_router import router as super_admin_router
 from app.routers.consent_media_router import router as consent_media_router
+from app.routers.individual_router import router as individual_router
 
 load_dotenv()
 
@@ -89,6 +90,7 @@ app.include_router(school_router)
 app.include_router(teacher_router)
 app.include_router(super_admin_router)
 app.include_router(consent_media_router)
+app.include_router(individual_router)
 
 
 @app.on_event("startup")

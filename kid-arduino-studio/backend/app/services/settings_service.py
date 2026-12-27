@@ -34,6 +34,8 @@ DEFAULT_QUOTA_SETTINGS = {
     "student_daily_project_limit": 10,
     "institution_daily_message_limit": 500,
     "institution_daily_project_limit": 200,
+    "individual_daily_message_limit": 20,
+    "individual_daily_project_limit": 8,
 }
 
 
@@ -82,6 +84,8 @@ def get_quota_defaults(db: Session) -> Dict[str, int]:
         "student_daily_project_limit": int(raw.get("student_daily_project_limit") or DEFAULT_QUOTA_SETTINGS["student_daily_project_limit"]),
         "institution_daily_message_limit": int(raw.get("institution_daily_message_limit") or DEFAULT_QUOTA_SETTINGS["institution_daily_message_limit"]),
         "institution_daily_project_limit": int(raw.get("institution_daily_project_limit") or DEFAULT_QUOTA_SETTINGS["institution_daily_project_limit"]),
+        "individual_daily_message_limit": int(raw.get("individual_daily_message_limit") or DEFAULT_QUOTA_SETTINGS["individual_daily_message_limit"]),
+        "individual_daily_project_limit": int(raw.get("individual_daily_project_limit") or DEFAULT_QUOTA_SETTINGS["individual_daily_project_limit"]),
     }
 
 
@@ -226,6 +230,8 @@ def update_super_admin_settings(
             "student_daily_project_limit",
             "institution_daily_message_limit",
             "institution_daily_project_limit",
+            "individual_daily_message_limit",
+            "individual_daily_project_limit",
         ):
             if k in quotas and quotas[k] is not None:
                 val = int(quotas[k])

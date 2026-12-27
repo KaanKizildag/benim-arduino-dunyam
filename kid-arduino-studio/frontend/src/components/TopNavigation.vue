@@ -26,7 +26,7 @@
               <span class="text-teal-700 ml-1.5">Dünyam</span>
             </div>
             <span class="text-[9px] font-black text-teal-900/80 tracking-widest uppercase mt-0.5">
-              {{ institutionName || 'Çocuk AI Stüdyosu 🚀' }}
+              {{ institutionName || (isIndividualStudent ? 'Bireysel Mucit Atölyesi 🏠' : 'Çocuk AI Stüdyosu 🚀') }}
             </span>
           </div>
         </div>
@@ -79,16 +79,34 @@
           <span>Yönetim Paneli</span>
         </button>
 
-        <!-- Öğrenci Aktif Projesini Öğretmenine Gönderebilir -->
+        <!-- Bireysel Öğrenci İçin Velim / Eşleştirme Butonu -->
+        <button
+          v-if="isIndividualStudent"
+          type="button"
+          @click="$emit('open-parent-pairing')"
+          class="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-2xl bg-pink-200 hover:bg-pink-300 border-2 border-slate-900 shadow-[0_3px_0_#0f172a] active:translate-y-0.5 active:shadow-none text-slate-950 text-xs font-black transition flex items-center gap-1.5 cursor-pointer"
+          title="Velini eşleştir ve gelen tebrik notlarını gör"
+        >
+          <span>👪</span>
+          <span class="hidden md:inline">Velim</span>
+          <span
+            v-if="unreadNotificationsCount && unreadNotificationsCount > 0"
+            class="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-black border border-slate-900"
+          >
+            {{ unreadNotificationsCount }}
+          </span>
+        </button>
+
+        <!-- Öğrenci Aktif Projesini Öğretmenine veya Velisine Gönderebilir -->
         <button
           v-if="canSubmitProject"
           type="button"
           @click="$emit('submit-to-teacher')"
           class="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-2xl bg-[#4ade80] hover:bg-emerald-400 border-2 border-slate-900 shadow-[0_3px_0_#0f172a] active:translate-y-0.5 active:shadow-none text-slate-950 text-xs font-black transition flex items-center gap-1.5 cursor-pointer"
-          title="Bu projeyi öğretmenin ve velinle paylaşmak için gönder"
+          :title="isIndividualStudent ? 'Bu projeyi velinle paylaş' : 'Bu projeyi öğretmenin ve velinle paylaşmak için gönder'"
         >
           <span>📤</span>
-          <span class="hidden md:inline">Öğretmenime Gönder</span>
+          <span class="hidden md:inline">{{ isIndividualStudent ? 'Velimle Paylaş' : 'Öğretmenime Gönder' }}</span>
         </button>
 
         <!-- Projelerim Butonu -->
@@ -184,6 +202,8 @@ defineProps<{
   remainingProjects?: number | null;
   canSubmitProject?: boolean;
   showBackToPanel?: boolean;
+  isIndividualStudent?: boolean;
+  unreadNotificationsCount?: number;
 }>();
 
 defineEmits<{
@@ -191,6 +211,7 @@ defineEmits<{
   (e: 'open-projects'): void;
   (e: 'open-ideas'): void;
   (e: 'open-inventory'): void;
+  (e: 'open-parent-pairing'): void;
   (e: 'toggle-auto-save'): void;
   (e: 'reset-or-close'): void;
   (e: 'submit-to-teacher'): void;

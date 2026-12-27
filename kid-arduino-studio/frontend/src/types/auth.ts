@@ -6,6 +6,8 @@ export type UserRole =
   | 'student'
   | 'parent';
 
+export type AccountType = 'institutional' | 'individual';
+
 export interface QuotaSummary {
   date: string;
   used_messages: number;
@@ -25,6 +27,7 @@ export interface UserClassSummary {
 export interface AuthUser {
   id: string;
   role: UserRole;
+  account_type?: AccountType;
   username?: string | null;
   email?: string | null;
   display_name: string;
@@ -34,6 +37,29 @@ export interface AuthUser {
   institution_status?: string | null;
   classes?: UserClassSummary[];
   quota?: QuotaSummary | null;
+  linked_parents_count?: number;
+  has_active_consent?: boolean;
+}
+
+export interface PairingCodeSummary {
+  code: string;
+  formatted_code: string;
+  expires_at: string;
+}
+
+export interface LinkedParentSummary {
+  parent_id: string;
+  display_name: string;
+  avatar: string;
+  relation_label: string;
+  consent_active: boolean;
+  linked_at: string;
+}
+
+export interface StudentParentsResponse {
+  parents: LinkedParentSummary[];
+  has_active_consent: boolean;
+  active_pairing_code: PairingCodeSummary | null;
 }
 
 export interface ClassRosterStudent {

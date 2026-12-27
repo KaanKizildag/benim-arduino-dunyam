@@ -146,6 +146,7 @@ class SavedProjectEntry(BaseModel):
     institution_id: Optional[str] = Field(default=None, description="Kurum kimliği")
     class_id: Optional[str] = Field(default=None, description="Sınıf kimliği")
     teacher_note: Optional[str] = Field(default=None, description="Öğretmen geri bildirimi")
+    parent_note: Optional[str] = Field(default=None, description="Bireysel veli tebrik/geri bildirim notu")
     project: ProjeTasarimi = Field(..., description="Projenin tüm devre, akış ve kod verisi")
 
 class AILogEntry(BaseModel):

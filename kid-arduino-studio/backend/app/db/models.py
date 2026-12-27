@@ -38,6 +38,7 @@ VALID_ROLES = (
     "parent",
 )
 
+ACCOUNT_TYPES = ("institutional", "individual")
 PROJECT_STATUSES = ("draft", "submitted", "approved")
 INSTITUTION_STATUSES = ("active", "suspended")
 
@@ -71,6 +72,7 @@ class User(Base):
     institution_id: Mapped[Optional[str]] = mapped_column(
         String(64), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
     )
+    account_type: Mapped[str] = mapped_column(String(24), nullable=False, default="institutional", index=True)
     role: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     username: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, unique=True, index=True)
     # Öğrenciler için kişisel veri minimizasyonu: e-posta ve telefon toplanmaz!
@@ -91,7 +93,16 @@ class User(Base):
             name="ck_users_role",
         ),
         CheckConstraint(
-            "role = 'super_admin' OR institution_id IS NOT NULL",
+            "account_type IN ('institutional', 'individual')",
+            name="ck_users_account_type",
+        ),
+        CheckConstraint(
+            "(role = 'super_admin' AND institution_id IS NULL) "
+            "OR (role IN ('school_admin', 'school_staff', 'teacher') AND institution_id IS NOT NULL AND account_type = 'institutional') "
+            "OR (role IN ('student', 'parent') AND ("
+            "(account_type = 'institutional' AND institution_id IS NOT NULL) "
+            "OR (account_type = 'individual' AND institution_id IS NULL)"
+            "))",
             name="ck_users_institution_required",
         ),
         CheckConstraint(
@@ -179,8 +190,8 @@ class ParentStudent(Base):
     __tablename__ = "parent_students"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_uuid)
-    institution_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    institution_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
     )
     parent_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
@@ -196,12 +207,28 @@ class ParentStudent(Base):
     )
 
 
+class ParentPairingCode(Base):
+    __tablename__ = "parent_pairing_codes"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_uuid)
+    student_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    code: Mapped[str] = mapped_column(String(16), nullable=False, unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    used_by_parent_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
 class Consent(Base):
     __tablename__ = "consents"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_uuid)
-    institution_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    institution_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
     )
     parent_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
@@ -244,12 +271,31 @@ class Inventory(Base):
     )
 
 
+class UserInventory(Base):
+    __tablename__ = "user_inventories"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    component_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_by: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "component_key", name="uq_user_inventory_user_component"),
+    )
+
+
 class Project(Base):
     __tablename__ = "projects"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_uuid)
-    institution_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    institution_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
     )
     owner_student_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
@@ -267,6 +313,7 @@ class Project(Base):
     )
     approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     teacher_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    parent_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     project_json: Mapped[str] = mapped_column(Text, nullable=False)
     created_at_label: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
@@ -282,8 +329,8 @@ class Media(Base):
     __tablename__ = "media"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_uuid)
-    institution_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    institution_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
     )
     project_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
@@ -307,8 +354,8 @@ class Notification(Base):
     __tablename__ = "notifications"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_uuid)
-    institution_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    institution_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
     )
     recipient_user_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
@@ -326,9 +373,10 @@ class UsageCounter(Base):
     __tablename__ = "usage_counters"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_uuid)
-    institution_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    institution_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
     )
+    tenant_key: Mapped[str] = mapped_column(String(64), nullable=False, default="individual", index=True)
     user_id: Mapped[Optional[str]] = mapped_column(
         String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
     )
@@ -340,7 +388,7 @@ class UsageCounter(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
     __table_args__ = (
-        UniqueConstraint("institution_id", "scope_key", "usage_date", name="uq_usage_inst_scope_date"),
+        UniqueConstraint("tenant_key", "scope_key", "usage_date", name="uq_usage_tenant_scope_date"),
     )
 
 

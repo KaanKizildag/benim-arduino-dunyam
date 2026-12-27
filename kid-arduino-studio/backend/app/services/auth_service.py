@@ -6,6 +6,7 @@ and students (class join_code + avatar/name + Argon2 4-6 digit PIN with child-fr
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 import os
+import re
 import time
 from typing import Any, Dict, List, Optional
 
@@ -21,8 +22,11 @@ from app.auth.security import (
     validate_pin_format,
     verify_secret,
 )
-from app.db.models import Classroom, ClassStudent, Institution, User, UserSession, utcnow
+from app.db.models import Classroom, ClassStudent, Consent, Institution, ParentStudent, User, UserSession, utcnow
 from app.services.audit_service import record_audit_event
+
+USERNAME_REGEX = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{2,31}$")
+EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 ADULT_ROLES = ("super_admin", "school_admin", "school_staff", "teacher", "parent")
 ADULT_MAX_FAILED_ATTEMPTS = 5
@@ -83,9 +87,32 @@ def build_user_profile_dict(db: Session, user: User) -> Dict[str, Any]:
         ).scalars().all()
         classes_info = [{"id": c.id, "name": c.name, "join_code": c.join_code} for c in rows]
 
+    linked_parents_count = 0
+    has_active_consent = False
+    if user.role == "student" and user.account_type == "individual" and user.institution_id is None:
+        linked_parents_count = int(
+            db.execute(
+                select(func.count(ParentStudent.id)).where(
+                    ParentStudent.institution_id.is_(None),
+                    ParentStudent.student_id == user.id,
+                )
+            ).scalar()
+            or 0
+        )
+        has_active_consent = bool(
+            db.execute(
+                select(Consent.id).where(
+                    Consent.institution_id.is_(None),
+                    Consent.student_id == user.id,
+                    Consent.is_active.is_(True),
+                )
+            ).first()
+        )
+
     return {
         "id": user.id,
         "role": user.role,
+        "account_type": user.account_type or "institutional",
         "username": user.username,
         "email": user.email if user.role != "student" else None,
         "display_name": user.display_name,
@@ -94,6 +121,8 @@ def build_user_profile_dict(db: Session, user: User) -> Dict[str, Any]:
         "institution_name": inst_name,
         "institution_status": inst_status,
         "classes": classes_info,
+        "linked_parents_count": linked_parents_count,
+        "has_active_consent": has_active_consent,
     }
 
 
@@ -358,6 +387,215 @@ def authenticate_student_pin(
     record_audit_event(
         db=db,
         action="auth.student_login",
+        actor=student,
+        target_type="user",
+        target_id=student.id,
+        metadata={"role": "student", "status": "success"},
+        ip_address=ip_address,
+    )
+    db.commit()
+    return student, jwt_token, csrf_token
+
+
+def validate_individual_username(raw_username: str) -> str:
+    clean = (raw_username or "").strip().lower()
+    if not clean or not USERNAME_REGEX.match(clean):
+        raise HTTPException(
+            status_code=400,
+            detail="Kullanıcı adı 3-32 karakter olmalı; yalnızca İngilizce harf, rakam, nokta, alt çizgi (_) veya tire (-) içermelidir.",
+        )
+    return clean
+
+
+def register_individual_parent(
+    db: Session,
+    display_name: str,
+    email: str,
+    password: str,
+    username: Optional[str] = None,
+    avatar: str = "👪",
+    ip_address: Optional[str] = None,
+    user_agent: Optional[str] = None,
+) -> tuple[User, str, str]:
+    check_ip_rate_limit(ip_address, "register_parent")
+    clean_name = (display_name or "").strip()
+    clean_email = (email or "").strip().lower()
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="Lütfen ad soyad bilgisini girin.")
+    if not clean_email or not EMAIL_REGEX.match(clean_email):
+        raise HTTPException(status_code=400, detail="Lütfen geçerli bir e-posta adresi girin.")
+    if not password or len(password) < 8:
+        raise HTTPException(status_code=400, detail="Parola en az 8 karakter olmalıdır.")
+
+    clean_uname: Optional[str] = None
+    if username and username.strip():
+        clean_uname = validate_individual_username(username)
+        if db.execute(select(User.id).where(func.lower(User.username) == clean_uname)).first():
+            raise HTTPException(status_code=409, detail="Bu kullanıcı adı zaten kullanımda.")
+
+    if db.execute(select(User.id).where(func.lower(User.email) == clean_email)).first():
+        raise HTTPException(status_code=409, detail="Bu e-posta adresi zaten kayıtlı.")
+
+    parent = User(
+        institution_id=None,
+        account_type="individual",
+        role="parent",
+        username=clean_uname,
+        email=clean_email,
+        display_name=clean_name,
+        avatar=(avatar or "👪").strip()[:16] or "👪",
+        password_hash=hash_secret(password),
+        is_active=True,
+    )
+    db.add(parent)
+    db.flush()
+
+    jwt_token, csrf_token, _ = create_user_session(db, parent, ip_address=ip_address, user_agent=user_agent)
+    record_audit_event(
+        db=db,
+        action="auth.register_individual_parent",
+        actor=parent,
+        target_type="user",
+        target_id=parent.id,
+        metadata={"role": "parent", "status": "created"},
+        ip_address=ip_address,
+    )
+    db.commit()
+    return parent, jwt_token, csrf_token
+
+
+def register_individual_student(
+    db: Session,
+    display_name: str,
+    username: str,
+    pin: str,
+    avatar: str = "🧑‍🚀",
+    ip_address: Optional[str] = None,
+    user_agent: Optional[str] = None,
+) -> tuple[User, str, str]:
+    check_ip_rate_limit(ip_address, "register_student")
+    clean_name = (display_name or "").strip()
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="Lütfen adını veya takma adını yaz! 🧑‍🚀")
+
+    clean_uname = validate_individual_username(username)
+    clean_pin = (pin or "").strip()
+    if not validate_pin_format(clean_pin):
+        raise HTTPException(status_code=400, detail="PIN kodun 4 ile 6 haneli rakamlardan oluşmalı! 🔢")
+
+    if db.execute(select(User.id).where(func.lower(User.username) == clean_uname)).first():
+        raise HTTPException(
+            status_code=409,
+            detail="Bu mucit kullanıcı adı alınmış 🤔 Sonuna sevdiğin bir sayı ekleyip tekrar dener misin?",
+        )
+
+    student = User(
+        institution_id=None,
+        account_type="individual",
+        role="student",
+        username=clean_uname,
+        email=None,  # KVKK veri minimizasyonu: öğrencilerden asla e-posta alınmaz
+        display_name=clean_name,
+        avatar=(avatar or "🧑‍🚀").strip()[:16] or "🧑‍🚀",
+        pin_hash=hash_secret(clean_pin),
+        is_active=True,
+    )
+    db.add(student)
+    db.flush()
+
+    jwt_token, csrf_token, _ = create_user_session(db, student, ip_address=ip_address, user_agent=user_agent)
+    record_audit_event(
+        db=db,
+        action="auth.register_individual_student",
+        actor=student,
+        target_type="user",
+        target_id=student.id,
+        metadata={"role": "student", "status": "created"},
+        ip_address=ip_address,
+    )
+    db.commit()
+    return student, jwt_token, csrf_token
+
+
+def authenticate_individual_student(
+    db: Session,
+    username: str,
+    pin: str,
+    ip_address: Optional[str] = None,
+    user_agent: Optional[str] = None,
+) -> tuple[User, str, str]:
+    check_ip_rate_limit(ip_address, "student_individual_login")
+    clean_uname = (username or "").strip().lower()
+    clean_pin = (pin or "").strip()
+
+    if not clean_uname:
+        raise HTTPException(status_code=400, detail="Lütfen mucit kullanıcı adını yaz! 🧑‍🚀")
+    if not validate_pin_format(clean_pin):
+        raise HTTPException(status_code=400, detail="PIN kodun 4 ile 6 haneli rakamlardan oluşmalı! 🔢")
+
+    student = db.execute(
+        select(User).where(
+            User.role == "student",
+            User.account_type == "individual",
+            User.institution_id.is_(None),
+            func.lower(User.username) == clean_uname,
+            User.is_active.is_(True),
+        )
+    ).scalar_one_or_none()
+
+    if not student:
+        raise HTTPException(
+            status_code=401,
+            detail="🔑 Kullanıcı adı veya PIN kodu eşleşmedi. Kontrol edip tekrar dener misin?",
+        )
+
+    now = utcnow()
+    locked_until = _as_utc(student.locked_until)
+    if locked_until and locked_until > now:
+        wait_secs = max(1, int((locked_until - now).total_seconds()))
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"⏳ PIN kodun birkaç kez üst üste karışmış görünüyor! "
+                f"Güvenliğin için lütfen {wait_secs} saniye bekleyip tekrar dene ya da velinden yeni PIN iste 😊"
+            ),
+        )
+
+    if not verify_secret(clean_pin, student.pin_hash):
+        student.failed_login_count = (student.failed_login_count or 0) + 1
+        if student.failed_login_count >= STUDENT_MAX_FAILED_ATTEMPTS:
+            multiplier = student.failed_login_count - STUDENT_MAX_FAILED_ATTEMPTS + 1
+            lock_secs = min(180, STUDENT_BASE_LOCKOUT_SECONDS * multiplier)
+            student.locked_until = now + timedelta(seconds=lock_secs)
+            record_audit_event(
+                db=db,
+                action="auth.student_pin_cooldown",
+                actor=student,
+                target_type="user",
+                target_id=student.id,
+                metadata={"status": "cooldown"},
+                ip_address=ip_address,
+            )
+            db.commit()
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    f"⏳ PIN kodun birkaç kez yanlış girildi! Merak etme, güvenliğin için "
+                    f"{lock_secs} saniye dinlenip tekrar deneyebilirsin. Unuttuysan velin panelinden tek tıkla PIN yenileyebilir! 😊"
+                ),
+            )
+        db.commit()
+        raise HTTPException(
+            status_code=401,
+            detail="🔑 Kullanıcı adı veya PIN kodu eşleşmedi. Kontrol edip tekrar dener misin?",
+        )
+
+    student.failed_login_count = 0
+    student.locked_until = None
+    jwt_token, csrf_token, _ = create_user_session(db, student, ip_address=ip_address, user_agent=user_agent)
+    record_audit_event(
+        db=db,
+        action="auth.student_individual_login",
         actor=student,
         target_type="user",
         target_id=student.id,

@@ -37,6 +37,8 @@ const stuDailyMsg = ref(25);
 const stuDailyProj = ref(10);
 const instDailyMsg = ref(500);
 const instDailyProj = ref(200);
+const indDailyMsg = ref(20);
+const indDailyProj = ref(8);
 const geminiKeyInput = ref('');
 const openaiKeyInput = ref('');
 const anthropicKeyInput = ref('');
@@ -64,6 +66,8 @@ async function loadAll() {
     stuDailyProj.value = cfg.quotas?.student_daily_project_limit ?? 10;
     instDailyMsg.value = cfg.quotas?.institution_daily_message_limit ?? 500;
     instDailyProj.value = cfg.quotas?.institution_daily_project_limit ?? 200;
+    indDailyMsg.value = cfg.quotas?.individual_daily_message_limit ?? 20;
+    indDailyProj.value = cfg.quotas?.individual_daily_project_limit ?? 8;
   } catch (err: any) {
     errBanner.value = err?.message || 'Sistem yönetim verileri alınamadı.';
   }
@@ -122,6 +126,8 @@ async function handleSaveSettings() {
         student_daily_project_limit: stuDailyProj.value,
         institution_daily_message_limit: instDailyMsg.value,
         institution_daily_project_limit: instDailyProj.value,
+        individual_daily_message_limit: indDailyMsg.value,
+        individual_daily_project_limit: indDailyProj.value,
       },
       provider_keys: Object.keys(providerKeys).length > 0 ? providerKeys : undefined,
     });
@@ -286,13 +292,13 @@ onMounted(() => {
           <input v-model="allowedModelsText" class="w-full px-3 py-2 rounded-xl border-2 border-slate-900 text-xs font-mono font-bold" />
         </div>
 
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
           <div>
-            <label class="block text-[11px] font-black mb-1">Öğrenci Günlük Mesaj</label>
+            <label class="block text-[11px] font-black mb-1">Okul Öğrencisi Günlük Mesaj</label>
             <input v-model.number="stuDailyMsg" type="number" min="1" class="w-full px-3 py-2 rounded-xl border-2 border-slate-900 text-xs font-bold" />
           </div>
           <div>
-            <label class="block text-[11px] font-black mb-1">Öğrenci Günlük Proje</label>
+            <label class="block text-[11px] font-black mb-1">Okul Öğrencisi Günlük Proje</label>
             <input v-model.number="stuDailyProj" type="number" min="1" class="w-full px-3 py-2 rounded-xl border-2 border-slate-900 text-xs font-bold" />
           </div>
           <div>
@@ -302,6 +308,14 @@ onMounted(() => {
           <div>
             <label class="block text-[11px] font-black mb-1">Kurum Varsayılan Proje</label>
             <input v-model.number="instDailyProj" type="number" min="1" class="w-full px-3 py-2 rounded-xl border-2 border-slate-900 text-xs font-bold" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-black mb-1 text-sky-900">🏠 Bireysel Öğrenci Günlük Mesaj</label>
+            <input v-model.number="indDailyMsg" type="number" min="1" class="w-full px-3 py-2 rounded-xl border-2 border-slate-900 bg-sky-50 text-xs font-bold" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-black mb-1 text-sky-900">🏠 Bireysel Öğrenci Günlük Proje</label>
+            <input v-model.number="indDailyProj" type="number" min="1" class="w-full px-3 py-2 rounded-xl border-2 border-slate-900 bg-sky-50 text-xs font-bold" />
           </div>
         </div>
 
@@ -352,6 +366,30 @@ onMounted(() => {
           <div class="bg-white rounded-2xl p-4 border-2 border-slate-900">
             <div class="text-xs font-bold text-slate-500">Öğrenci Hesap Sayısı</div>
             <div class="text-2xl font-black">{{ stats.users_by_role?.student || 0 }}</div>
+          </div>
+        </div>
+
+        <div v-if="stats" class="bg-[#fefce8] rounded-2xl p-4 border-2 border-slate-900 space-y-2">
+          <h4 class="text-sm font-black">🏠 Bireysel (B2C) Agregre Kullanım Özeti (Kişisel Veri & İçerik Gizli)</h4>
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5 text-xs font-bold">
+            <div class="bg-white rounded-xl p-3 border border-slate-900">
+              <div class="text-slate-500">Bireysel Öğrenci</div>
+              <div class="text-xl font-black text-sky-800">{{ stats.individual_students_count ?? 0 }}</div>
+            </div>
+            <div class="bg-white rounded-xl p-3 border border-slate-900">
+              <div class="text-slate-500">Bireysel Veli</div>
+              <div class="text-xl font-black text-emerald-800">{{ stats.individual_parents_count ?? 0 }}</div>
+            </div>
+            <div class="bg-white rounded-xl p-3 border border-slate-900">
+              <div class="text-slate-500">Bireysel Kayıtlı Proje</div>
+              <div class="text-xl font-black">{{ stats.individual_projects_count ?? 0 }}</div>
+            </div>
+            <div class="bg-white rounded-xl p-3 border border-slate-900">
+              <div class="text-slate-500">AI Üretim (Proje / Mesaj)</div>
+              <div class="text-sm font-black mt-1">
+                {{ stats.individual_usage?.total_projects_generated ?? 0 }} proje / {{ stats.individual_usage?.total_messages ?? 0 }} mesaj
+              </div>
+            </div>
           </div>
         </div>
 

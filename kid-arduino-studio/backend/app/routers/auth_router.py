@@ -14,9 +14,12 @@ from app.db.models import User, UserSession
 from app.db.session import get_db
 from app.services.auth_service import (
     authenticate_adult,
+    authenticate_individual_student,
     authenticate_student_pin,
     build_user_profile_dict,
     get_class_roster_by_join_code,
+    register_individual_parent,
+    register_individual_student,
     revoke_session,
 )
 
@@ -33,6 +36,26 @@ class StudentLoginRequest(BaseModel):
     student_id: Optional[str] = Field(default=None, description="Seçilen öğrenci ID")
     display_name: Optional[str] = Field(default=None, description="Öğrenci adı (opsiyonel alternatif)")
     pin: str = Field(..., description="4-6 haneli öğrenci PIN kodu")
+
+
+class IndividualStudentLoginRequest(BaseModel):
+    username: str = Field(..., description="Bireysel öğrenci kullanıcı adı")
+    pin: str = Field(..., description="4-6 haneli öğrenci PIN kodu")
+
+
+class RegisterIndividualParentRequest(BaseModel):
+    display_name: str = Field(..., description="Veli ad soyad")
+    email: str = Field(..., description="E-posta adresi")
+    password: str = Field(..., description="En az 8 karakter parola")
+    username: Optional[str] = Field(default=None, description="Opsiyonel kullanıcı adı")
+    avatar: str = Field(default="👪", description="Veli avatarı")
+
+
+class RegisterIndividualStudentRequest(BaseModel):
+    display_name: str = Field(..., description="Öğrenci görünen adı")
+    username: str = Field(..., description="Benzersiz mucit kullanıcı adı")
+    pin: str = Field(..., description="4-6 haneli sayısal PIN")
+    avatar: str = Field(default="🧑‍🚀", description="Öğrenci avatarı")
 
 
 def _client_ip(request: Request) -> Optional[str]:
@@ -90,6 +113,77 @@ def student_login_endpoint(
         pin=req.pin,
         student_id=req.student_id,
         display_name=req.display_name,
+        ip_address=_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
+    )
+    set_auth_cookies(response, jwt_token, csrf_token)
+    return {
+        "authenticated": True,
+        "csrf_token": csrf_token,
+        "user": build_user_profile_dict(db, student),
+    }
+
+
+@router.post("/student-individual-login")
+def student_individual_login_endpoint(
+    req: IndividualStudentLoginRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    student, jwt_token, csrf_token = authenticate_individual_student(
+        db=db,
+        username=req.username,
+        pin=req.pin,
+        ip_address=_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
+    )
+    set_auth_cookies(response, jwt_token, csrf_token)
+    return {
+        "authenticated": True,
+        "csrf_token": csrf_token,
+        "user": build_user_profile_dict(db, student),
+    }
+
+
+@router.post("/register-parent")
+def register_individual_parent_endpoint(
+    req: RegisterIndividualParentRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    parent, jwt_token, csrf_token = register_individual_parent(
+        db=db,
+        display_name=req.display_name,
+        email=req.email,
+        password=req.password,
+        username=req.username,
+        avatar=req.avatar,
+        ip_address=_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
+    )
+    set_auth_cookies(response, jwt_token, csrf_token)
+    return {
+        "authenticated": True,
+        "csrf_token": csrf_token,
+        "user": build_user_profile_dict(db, parent),
+    }
+
+
+@router.post("/register-student")
+def register_individual_student_endpoint(
+    req: RegisterIndividualStudentRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    student, jwt_token, csrf_token = register_individual_student(
+        db=db,
+        display_name=req.display_name,
+        username=req.username,
+        pin=req.pin,
+        avatar=req.avatar,
         ip_address=_client_ip(request),
         user_agent=request.headers.get("user-agent"),
     )

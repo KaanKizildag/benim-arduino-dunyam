@@ -87,7 +87,7 @@ async def upload_media_endpoint(
     request: Request,
     file: UploadFile = File(...),
     caption: Optional[str] = Form(default=None),
-    actor: User = Depends(require_role("teacher", "school_admin", "school_staff")),
+    actor: User = Depends(require_role("teacher", "school_admin", "school_staff", "student", "parent")),
     db: Session = Depends(get_db),
 ):
     return await upload_project_media(
@@ -151,16 +151,30 @@ def mark_all_notifications_read_endpoint(
 ):
     from sqlalchemy import update
     from app.db.models import Notification
-    if actor.institution_id:
-        db.execute(
-            update(Notification)
-            .where(
-                Notification.institution_id == actor.institution_id,
-                Notification.recipient_user_id == actor.id,
-                Notification.is_read.is_(False),
+
+    if actor.role != "super_admin":
+        is_ind = actor.account_type == "individual" and actor.institution_id is None
+        if is_ind:
+            db.execute(
+                update(Notification)
+                .where(
+                    Notification.institution_id.is_(None),
+                    Notification.recipient_user_id == actor.id,
+                    Notification.is_read.is_(False),
+                )
+                .values(is_read=True)
             )
-            .values(is_read=True)
-        )
-        db.commit()
+            db.commit()
+        elif actor.institution_id:
+            db.execute(
+                update(Notification)
+                .where(
+                    Notification.institution_id == actor.institution_id,
+                    Notification.recipient_user_id == actor.id,
+                    Notification.is_read.is_(False),
+                )
+                .values(is_read=True)
+            )
+            db.commit()
     return {"marked_all_read": True}
 

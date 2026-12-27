@@ -27,6 +27,7 @@ from app.db.models import (
     ParentStudent,
     Project,
     User,
+    UserInventory,
 )
 from app.db.session import get_db
 from app.repositories.projects_repo import (
@@ -46,6 +47,10 @@ class ScopedRepository:
     def __init__(self, db: Session, actor: User):
         self.db = db
         self.actor = actor
+
+    @property
+    def is_individual(self) -> bool:
+        return self.actor.account_type == "individual" and self.actor.institution_id is None
 
     @property
     def inst_id(self) -> str:
@@ -112,6 +117,34 @@ class ScopedRepository:
 
     def get_accessible_student_or_404(self, student_id: str) -> User:
         self.ensure_not_super_admin_content_access()
+        if self.is_individual:
+            student = self.db.execute(
+                select(User).where(
+                    User.id == student_id,
+                    User.institution_id.is_(None),
+                    User.account_type == "individual",
+                    User.role == "student",
+                )
+            ).scalar_one_or_none()
+            if not student:
+                raise HTTPException(status_code=404, detail="Öğrenci bulunamadı.")
+            if self.actor.role == "student":
+                if student.id != self.actor.id:
+                    raise HTTPException(status_code=404, detail="Öğrenci bulunamadı.")
+                return student
+            if self.actor.role == "parent":
+                linked = self.db.execute(
+                    select(ParentStudent.id).where(
+                        ParentStudent.institution_id.is_(None),
+                        ParentStudent.parent_id == self.actor.id,
+                        ParentStudent.student_id == student.id,
+                    )
+                ).first()
+                if not linked:
+                    raise HTTPException(status_code=404, detail="Öğrenci bulunamadı.")
+                return student
+            raise HTTPException(status_code=404, detail="Öğrenci bulunamadı.")
+
         student = self.db.execute(
             select(User).where(
                 User.id == student_id,
@@ -239,11 +272,32 @@ class ScopedRepository:
 
     def submit_project(self, project_id: str) -> SavedProjectEntry:
         if self.actor.role != "student":
-            raise HTTPException(status_code=403, detail="Yalnızca öğrenci kendi projesini onaya gönderebilir.")
+            raise HTTPException(status_code=403, detail="Yalnızca öğrenci kendi projesini paylaşabilir.")
         row = self.get_project_row_or_404(project_id)
         if row.owner_student_id != self.actor.id:
             raise HTTPException(status_code=404, detail="Proje bulunamadı.")
         row.status = "submitted"
+
+        # Bireysel öğrenci projesini paylaştığında bağlı velilere anında uygulama içi bildirim gider
+        if self.is_individual:
+            parent_links = self.db.execute(
+                select(ParentStudent).where(
+                    ParentStudent.institution_id.is_(None),
+                    ParentStudent.student_id == self.actor.id,
+                )
+            ).scalars().all()
+            for pl in parent_links:
+                self.db.add(
+                    Notification(
+                        institution_id=None,
+                        recipient_user_id=pl.parent_id,
+                        title="🚀 Çocuğunuz Yeni Bir Proje Paylaştı!",
+                        message=f"{self.actor.display_name}, '{row.title}' adlı Arduino projesini sizinle paylaştı! İnceleyip tebrik notu bırakabilirsiniz ✨",
+                        notification_type="project_shared_with_parent",
+                        related_project_id=row.id,
+                    )
+                )
+
         self.db.commit()
         return project_row_to_entry(row, owner_name=self.actor.display_name)
 
@@ -366,6 +420,24 @@ class ScopedRepository:
     def get_student_active_inventory_keys(self) -> List[str]:
         if self.actor.role != "student":
             raise HTTPException(status_code=403, detail="Bu uç yalnız öğrenciler içindir.")
+
+        if self.is_individual:
+            rows = self.db.execute(
+                select(UserInventory.component_key)
+                .where(
+                    UserInventory.user_id == self.actor.id,
+                    UserInventory.quantity > 0,
+                )
+                .order_by(UserInventory.component_key.asc())
+            ).scalars().all()
+            keys = list(dict.fromkeys(rows))
+            if not keys:
+                return ["ARDUINO_UNO", "BREADBOARD", "LED_RED", "RESISTOR_220", "LDR_SENSOR", "BUZZER"]
+            for base_part in ("ARDUINO_UNO", "BREADBOARD"):
+                if base_part not in keys:
+                    keys.insert(0, base_part)
+            return keys
+
         class_ids = self.db.execute(
             select(ClassStudent.class_id).where(
                 ClassStudent.institution_id == self.inst_id,
@@ -534,6 +606,15 @@ class ScopedRepository:
         return cls
 
     def has_active_parent_consent(self, student_id: str) -> bool:
+        if self.is_individual:
+            hit = self.db.execute(
+                select(Consent.id).where(
+                    Consent.institution_id.is_(None),
+                    Consent.student_id == student_id,
+                    Consent.is_active.is_(True),
+                )
+            ).first()
+            return bool(hit)
         hit = self.db.execute(
             select(Consent.id).where(
                 Consent.institution_id == self.inst_id,

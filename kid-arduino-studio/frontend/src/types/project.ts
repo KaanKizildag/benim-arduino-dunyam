@@ -126,6 +126,7 @@ export interface SavedProjectEntry {
   institution_id?: string | null;
   class_id?: string | null;
   teacher_note?: string | null;
+  parent_note?: string | null;
   project: ProjeTasarimi;
 }
 

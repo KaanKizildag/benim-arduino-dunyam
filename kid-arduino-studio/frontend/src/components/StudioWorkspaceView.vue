@@ -13,10 +13,13 @@
       :remainingProjects="user?.quota?.remaining_projects ?? null"
       :canSubmitProject="canSubmitCurrentProject"
       :showBackToPanel="user?.role !== 'student'"
+      :isIndividualStudent="isIndividualStudent"
+      :unreadNotificationsCount="studentUnreadNotifications"
       @go-step="currentStep = $event"
       @open-projects="isProjectsOpen = true"
       @open-ideas="isIdeasOpen = true"
       @open-inventory="isInventoryOpen = true"
+      @open-parent-pairing="isParentPairingOpen = true"
       @toggle-auto-save="toggleAutoSave"
       @reset-or-close="handleResetProject"
       @submit-to-teacher="handleSubmitProjectToTeacher"
@@ -100,10 +103,19 @@
       :isOpen="isProjectsOpen"
       :projects="savedProjects"
       :activeProjectId="currentProjectId"
+      :isIndividualStudent="isIndividualStudent"
+      :hasActiveConsent="Boolean(user?.has_active_consent)"
       @close="isProjectsOpen = false"
       @save-current="saveCurrentProjectToHistory(currentPromptText, 'Kaydedilen Projem ⭐')"
       @delete-project="handleDeleteSavedProject"
       @select-project="handleSelectSavedProject"
+    />
+
+    <ParentPairingModal
+      v-if="isIndividualStudent"
+      :isOpen="isParentPairingOpen"
+      @close="isParentPairingOpen = false"
+      @updated="handleParentPairingUpdated"
     />
 
     <MalzemeCantasiModal
@@ -257,6 +269,7 @@ import Page4Calistir from './Page4Calistir.vue';
 import CodePeekModal from './CodePeekModal.vue';
 import ProjeFikirleriModal from './ProjeFikirleriModal.vue';
 import AIRevisionModal from './AIRevisionModal.vue';
+import ParentPairingModal from './ParentPairingModal.vue';
 import { api } from '../api/client';
 import { useSavedProjects } from '../composables/useSavedProjects';
 
@@ -315,6 +328,8 @@ const availablePorts = ref<PortInfo[]>([]);
 const isProjectsOpen = ref(false);
 const isInventoryOpen = ref(false);
 const isIdeasOpen = ref(false);
+const isParentPairingOpen = ref(false);
+const studentUnreadNotifications = ref(0);
 const isRevisionOpen = ref(false);
 const isRevising = ref(false);
 const isCodeModalOpen = ref(false);
@@ -337,6 +352,14 @@ function toggleAutoSave() {
 }
 
 const activeModelLabel = computed(() => activeServerModel.value || 'AI Mucit');
+
+const isIndividualStudent = computed(() => {
+  return Boolean(
+    props.user?.role === 'student' &&
+    props.user?.account_type === 'individual' &&
+    !props.user?.institution_id
+  );
+});
 
 const canSubmitCurrentProject = computed(() => {
   return Boolean(
@@ -397,8 +420,31 @@ function handleResetProject() {
   currentStep.value = 1;
 }
 
-function onSaveInventory(updated: string[]) {
+async function onSaveInventory(updated: string[]) {
   selectedInventory.value = [...updated];
+  if (isIndividualStudent.value) {
+    try {
+      const saved = await api.saveStudentInventory(updated);
+      selectedInventory.value = saved;
+    } catch {
+      // ignore offline/transient error
+    }
+  }
+}
+
+async function fetchStudentNotificationsCount() {
+  if (!isIndividualStudent.value) return;
+  try {
+    const info = await api.getNotifications();
+    studentUnreadNotifications.value = info.unread_count || 0;
+  } catch {
+    studentUnreadNotifications.value = 0;
+  }
+}
+
+function handleParentPairingUpdated() {
+  void fetchStudentNotificationsCount();
+  emit('refresh-user');
 }
 
 function onUseInventoryIdea(payload: { inventory: string[]; prompt: string }) {
@@ -436,7 +482,9 @@ async function handleSubmitProjectToTeacher() {
   }
   if (pid) {
     await fetchSavedProjects();
-    toastMessage.value = 'Projen öğretmenine başarıyla gönderildi! Öğretmenin inceleyip onaylayabilir 🌟';
+    toastMessage.value = isIndividualStudent.value
+      ? 'Projen velinle başarıyla paylaşıldı! Velin panelinden inceleyip sana tebrik notu yazabilir 🎉'
+      : 'Projen öğretmenine başarıyla gönderildi! Öğretmenin inceleyip onaylayabilir 🌟';
     setTimeout(() => {
       toastMessage.value = '';
     }, 4500);
@@ -723,6 +771,7 @@ async function handleHealAndRetryUpload() {
 onMounted(() => {
   void fetchServerModelInfo();
   void fetchStudentClassInventory();
+  void fetchStudentNotificationsCount();
   void fetchPorts();
   void fetchSavedProjects();
 });
