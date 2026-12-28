@@ -5,8 +5,8 @@
       class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4"
       @click.self="$emit('close')"
     >
-      <!-- Modal Kutusu (Referans Görsel Tarzında 3D Çizgi Film Kutusu) -->
-      <div class="bg-white rounded-[32px] border-[3px] border-slate-900 shadow-[0_12px_0_rgba(15,23,42,0.3)] max-w-5xl w-full overflow-hidden flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-150">
+      <!-- Modal Kutusu -->
+      <div class="bg-white rounded-[32px] border-[3px] border-slate-900 shadow-[0_12px_0_rgba(15,23,42,0.3)] max-w-6xl w-full overflow-hidden flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-150">
         
         <!-- ÜST BAŞLIK ÇUBUĞU (Nane Yeşili Banner) -->
         <div class="px-5 py-3.5 bg-[#a7f3d0] border-b-[3px] border-slate-900 flex items-center justify-between shrink-0">
@@ -47,7 +47,7 @@
             />
           </div>
 
-          <!-- Hızlı Seçim Butonları & Yeni Ekle Butonu -->
+          <!-- Hızlı Seçim Butonları -->
           <div class="flex items-center gap-1.5 text-xs">
             <button
               type="button"
@@ -69,14 +69,6 @@
               class="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border-2 border-slate-900 text-rose-700 font-black cursor-pointer shadow-xs active:translate-y-0.5"
             >
               Temizle
-            </button>
-            <button
-              type="button"
-              @click="showAddCustom = !showAddCustom"
-              class="px-3 py-1 rounded-xl bg-[#38bdf8] hover:bg-[#0284c7] border-2 border-slate-900 text-slate-950 font-black cursor-pointer shadow-[0_2px_0_#0f172a] active:translate-y-0.5 transition flex items-center gap-1"
-            >
-              <span>➕</span>
-              <span>Yeni Parça Ekle</span>
             </button>
           </div>
         </div>
@@ -101,103 +93,52 @@
           </button>
         </div>
 
-        <!-- YENİ PARÇA EKLEME FORMU (Açılır Panel) -->
-        <div v-if="showAddCustom" class="p-4 bg-sky-50 border-b-2 border-slate-900 flex flex-col gap-2 shrink-0 animate-in slide-in-from-top-3">
-          <div class="flex items-center justify-between">
-            <h4 class="text-xs font-black text-slate-900 flex items-center gap-1">
-              <span>🛠️</span>
-              <span>Kendi Elektronik Parçanı Oluştur</span>
-            </h4>
-            <button
-              type="button"
-              @click="showAddCustom = false"
-              class="text-xs font-bold text-slate-500 hover:text-slate-800"
-            >
-              İptal ✕
-            </button>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
-            <input
-              v-model="newPartName"
-              type="text"
-              placeholder="Parça Adı (örn: Su Seviye Sensörü)"
-              class="sm:col-span-2 px-3 py-1.5 rounded-xl border-2 border-slate-900 text-xs font-bold bg-white"
-            />
-            <select
-              v-model="newPartCategory"
-              class="px-2.5 py-1.5 rounded-xl border-2 border-slate-900 text-xs font-bold bg-white"
-            >
-              <option value="sensor">Sensörler</option>
-              <option value="light_display">Işık ve Ekran</option>
-              <option value="actuator_sound">Motor & Ses</option>
-              <option value="passive">Temel Parça</option>
-              <option value="board">Geliştirme Kartı</option>
-            </select>
-            <div class="flex items-center gap-1">
-              <input
-                v-model="newPartIcon"
-                type="text"
-                placeholder="İkon (💧, 🎛️)"
-                class="w-16 px-2 py-1.5 rounded-xl border-2 border-slate-900 text-xs font-bold bg-white text-center"
-              />
-              <button
-                type="button"
-                @click="saveCustomPart"
-                :disabled="!newPartName.trim()"
-                class="flex-1 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 text-white font-black text-xs border-2 border-slate-900 shadow-[0_2px_0_#0f172a] active:translate-y-0.5 cursor-pointer"
-              >
-                Ekle!
-              </button>
-            </div>
-          </div>
-          <input
-            v-model="newPartDesc"
-            type="text"
-            placeholder="Kısa Açıklama (örn: Suyun yüksekliğini analog pin üzerinden okur)"
-            class="px-3 py-1 rounded-xl border-2 border-slate-900 text-[11px] font-bold bg-white"
-          />
-        </div>
-
-        <!-- ELEKTRONİK PARÇALAR IZGARASI (Gerçek Wokwi Görsel Donanım Kataloğu) -->
-        <div class="flex-1 overflow-y-auto p-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 bg-slate-50">
+        <!-- ELEKTRONİK PARÇALAR IZGARASI -->
+        <div class="flex-1 overflow-y-auto p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 bg-slate-50 content-start">
           <div
             v-for="item in filteredElectronics"
             :key="item.id"
             @click="toggleItem(item.id)"
             :class="[
-              'p-3 rounded-2xl border-2 border-slate-900 flex flex-col items-center justify-between text-center relative select-none cursor-pointer transition-all shadow-[0_3px_0_#1e293b]',
+              'p-3.5 rounded-3xl border-[2.5px] border-slate-900 flex flex-col items-center justify-between text-center relative select-none cursor-pointer transition-all shadow-[0_4px_0_#0f172a] hover:-translate-y-0.5 active:translate-y-0.5 active:shadow-none',
               isSelected(item.id) ? (item.color || 'bg-[#bbf7d0]') : 'bg-white hover:bg-slate-50'
             ]"
           >
-            <!-- Özel Parçayı Silme Butonu -->
-            <button
-              v-if="item.isCustom"
-              type="button"
-              @click.stop="removeCustomPart(item.id)"
-              class="absolute top-1 left-1 w-5 h-5 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center hover:scale-110 cursor-pointer shadow-xs"
-              title="Bu parçayı sil"
+            <!-- Malzeme Çantasına Özel Büyük Komponent Görseli -->
+            <div
+              v-if="item.imageSrc"
+              class="w-full h-36 sm:h-40 rounded-2xl bg-white border-2 border-slate-900/15 flex items-center justify-center overflow-hidden relative shadow-xs select-none pointer-events-none mb-3 p-2"
             >
-              ✕
-            </button>
-
-            <!-- Gerçek Wokwi Web Bileşen Görseli -->
-            <WokwiComponentPreview :item-id="item.id" :icon="item.icon" class="mb-2" />
+              <img
+                :src="item.imageSrc"
+                :alt="item.name"
+                loading="lazy"
+                class="w-full h-full object-contain"
+              />
+            </div>
+            <div
+              v-else
+              class="w-full h-36 sm:h-40 rounded-2xl bg-white border-2 border-slate-900/15 flex items-center justify-center overflow-hidden relative shadow-xs select-none pointer-events-none mb-3"
+            >
+              <div class="scale-[1.9] origin-center">
+                <WokwiComponentPreview :item-id="item.id" :icon="item.icon" />
+              </div>
+            </div>
 
             <!-- İsim ve Etiket -->
-            <div class="w-full">
-              <span class="text-xs font-black text-slate-900 block truncate leading-tight">
+            <div class="w-full px-1">
+              <span class="text-sm sm:text-base font-black text-slate-900 block leading-snug">
                 {{ item.name }}
               </span>
-              <span class="text-[10px] font-bold text-slate-500 block truncate mt-0.5">
+              <span class="text-xs font-bold text-slate-600 block mt-1 leading-snug line-clamp-2">
                 {{ item.tag }}
               </span>
             </div>
 
-            <!-- Seçili Onay Rozeti (Referans Görseldeki Yeşil Çember Tik) -->
+            <!-- Seçili Onay Rozeti -->
             <span
               v-if="isSelected(item.id)"
-              class="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-emerald-500 border-2 border-slate-900 text-white font-black text-xs flex items-center justify-center shadow-xs"
+              class="absolute -top-2 -right-2 w-8 h-8 rounded-full bg-emerald-500 border-2 border-slate-900 text-white font-black text-sm flex items-center justify-center shadow-[0_2px_0_#0f172a]"
             >
               ✓
             </span>
@@ -253,7 +194,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed } from 'vue';
 import type { InventoryItem } from '../types/project';
 import WokwiComponentPreview from './WokwiComponentPreview.vue';
 
@@ -269,72 +210,70 @@ const emit = defineEmits<{
   (e: 'use-idea', payload: { inventory: string[]; prompt: string }): void;
 }>();
 
-const selectedItems = ref<string[]>([...props.selectedInventory]);
+const LEGACY_ID_MAP: Record<string, string> = {
+  BLUETOOTH_HC06: 'BLUETOOTH_HC05',
+  LDR_DISCRETE: 'LDR_SENSOR',
+  LDR_MODULE: 'LDR_SENSOR',
+  ACTIVE_BUZZER: 'BUZZER',
+};
+
+function normalizeInventoryIds(ids: string[]): string[] {
+  return Array.from(new Set(ids.map((id) => LEGACY_ID_MAP[id] || id)));
+}
+
+const selectedItems = ref<string[]>(normalizeInventoryIds(props.selectedInventory));
 const searchQuery = ref('');
 const activeCategory = ref('all');
 
-// Yeni parça ekleme durumu
-const showAddCustom = ref(false);
-const newPartName = ref('');
-const newPartCategory = ref('sensor');
-const newPartIcon = ref('🧪');
-const newPartDesc = ref('');
-
-// Gerçek Wokwi Web Bileşenleri ile Donatılmış Zengin Parça Listesi
+// Malzeme Çantası Parça Listesi (Eşleşen parçalarda özel komponent görselleri kullanılır)
 const defaultElectronics: InventoryItem[] = [
   // 1. Geliştirme Kartları
-  { id: 'ARDUINO_UNO', name: 'Arduino Uno R3', icon: '🟦', tag: 'Standart Geliştirme Kartı', category: 'board', color: 'bg-[#bbf7d0]' },
-  { id: 'ARDUINO_NANO', name: 'Arduino Nano', icon: '🎛️', tag: 'Kompakt Mini Kart', category: 'board', color: 'bg-[#bbf7d0]' },
+  { id: 'ARDUINO_UNO', name: 'Arduino Uno R3', icon: '🟦', tag: 'Standart Geliştirme Kartı', category: 'board', color: 'bg-[#bbf7d0]', imageSrc: '/components/arduino_uno_r3.png' },
+  { id: 'ARDUINO_NANO', name: 'Arduino Nano', icon: '🎛️', tag: 'Kompakt Mini Kart', category: 'board', color: 'bg-[#bbf7d0]', imageSrc: '/components/arduino_nano.png' },
   { id: 'ARDUINO_MEGA', name: 'Arduino Mega 2560', icon: '🏢', tag: '54 Pinli Güçlü Kart', category: 'board', color: 'bg-[#bbf7d0]' },
   { id: 'ESP32', name: 'ESP32 DevKit V1', icon: '📡', tag: 'WiFi & Bluetooth Modülü', category: 'board', color: 'bg-[#bbf7d0]' },
 
   // 2. Breadboard & Bağlantı
-  { id: 'BREADBOARD', name: 'Breadboard (Devre Tahtası)', icon: '🍞', tag: '30 Sütun Lehimleme Gerektirmeyen Tahta', category: 'passive', color: 'bg-amber-50' },
+  { id: 'BREADBOARD', name: 'Breadboard (Devre Tahtası)', icon: '🍞', tag: '30 Sütun Lehimleme Gerektirmeyen Tahta', category: 'passive', color: 'bg-amber-50', imageSrc: '/components/breadboard.png' },
 
   // 3. Işıklar ve Göstergeler
-  { id: 'LED_RED', name: 'Kırmızı LED', icon: '🔴', tag: 'Parlak Kırmızı Işık', category: 'light_display', color: 'bg-[#ffe4e6]' },
-  { id: 'LED_GREEN', name: 'Yeşil LED', icon: '🟢', tag: 'Parlak Yeşil Işık', category: 'light_display', color: 'bg-[#dcfce7]' },
-  { id: 'LED_BLUE', name: 'Mavi LED', icon: '🔵', tag: 'Parlak Mavi Işık', category: 'light_display', color: 'bg-[#dbeafe]' },
-  { id: 'LED_YELLOW', name: 'Sarı LED', icon: '🟡', tag: 'Parlak Sarı Işık', category: 'light_display', color: 'bg-[#fef9c3]' },
-  { id: 'LED_RGB', name: 'RGB LED', icon: '🌈', tag: 'Her Rengi Yakan LED', category: 'light_display', color: 'bg-[#f3e8ff]' },
-  { id: 'LCD_16X2_I2C', name: '16x2 LCD Ekran', icon: '📟', tag: 'Mavi I2C Karakter Ekran', category: 'light_display', color: 'bg-[#e0f2fe]' },
-  { id: 'SEVEN_SEGMENT', name: '7-Segment Ekran', icon: '8️⃣', tag: 'Sayısal Gösterge', category: 'light_display', color: 'bg-[#fef3c7]' },
-  { id: 'OLED_096_I2C', name: '0.96" OLED Ekran', icon: '📺', tag: 'SSD1306 Grafik Ekran', category: 'light_display', color: 'bg-[#e0f2fe]' },
+  { id: 'LED_RED', name: 'Kırmızı LED', icon: '🔴', tag: 'Parlak Kırmızı Işık', category: 'light_display', color: 'bg-[#ffe4e6]', imageSrc: '/components/kirmizi_led.png' },
+  { id: 'LED_GREEN', name: 'Yeşil LED', icon: '🟢', tag: 'Parlak Yeşil Işık', category: 'light_display', color: 'bg-[#dcfce7]', imageSrc: '/components/yesil_led.png' },
+  { id: 'LED_BLUE', name: 'Mavi LED', icon: '🔵', tag: 'Parlak Mavi Işık', category: 'light_display', color: 'bg-[#dbeafe]', imageSrc: '/components/mavi_led.png' },
+  { id: 'LED_YELLOW', name: 'Sarı LED', icon: '🟡', tag: 'Parlak Sarı Işık', category: 'light_display', color: 'bg-[#fef9c3]', imageSrc: '/components/sari_led.png' },
+  { id: 'LED_RGB', name: 'RGB LED', icon: '🌈', tag: 'Her Rengi Yakan LED', category: 'light_display', color: 'bg-[#f3e8ff]', imageSrc: '/components/rgb_led_4_bacakli.png' },
+  { id: 'LCD_16X2_I2C', name: '16x2 LCD Ekran', icon: '📟', tag: 'Mavi I2C Karakter Ekran', category: 'light_display', color: 'bg-[#e0f2fe]', imageSrc: '/components/16x2_lcd_ekran.png' },
+  { id: 'SEVEN_SEGMENT', name: '7-Segment Ekran', icon: '8️⃣', tag: 'Sayısal Gösterge', category: 'light_display', color: 'bg-[#fef3c7]', imageSrc: '/components/tekli_7_segment_ekran.png' },
+  { id: 'OLED_096_I2C', name: '0.96" OLED Ekran', icon: '📺', tag: 'SSD1306 Grafik Ekran', category: 'light_display', color: 'bg-[#e0f2fe]', imageSrc: '/components/0_96_oled_ekran.png' },
 
   // 4. Dirençler ve Pasifler
-  { id: 'RESISTOR_220', name: '220Ω Direnç', icon: '🟤', tag: 'LED Akım Koruyucu', category: 'passive', color: 'bg-[#fef3c7]' },
-  { id: 'RESISTOR_1K', name: '1kΩ Direnç', icon: '🟤', tag: 'Sinyal Direnci', category: 'passive', color: 'bg-[#fef3c7]' },
-  { id: 'RESISTOR_10K', name: '10kΩ Direnç', icon: '🟤', tag: 'Pull-up Sensör Direnci', category: 'passive', color: 'bg-[#fef3c7]' },
-  { id: 'POTENTIOMETER', name: '10kΩ Potansiyometre', icon: '🎚️', tag: 'Ayarlanabilir Döner Direnç', category: 'passive', color: 'bg-[#e2e8f0]' },
-  { id: 'PUSH_BUTTON', name: 'Push Buton', icon: '🔘', tag: 'Basmalı Düğme', category: 'passive', color: 'bg-[#f1f5f9]' },
-  { id: 'SLIDE_SWITCH', name: 'Sürgülü Anahtar', icon: '🔛', tag: 'Aç/Kapa Switch', category: 'passive', color: 'bg-[#f1f5f9]' },
+  { id: 'RESISTOR_220', name: '220Ω Direnç', icon: '🟤', tag: 'LED Akım Koruyucu', category: 'passive', color: 'bg-[#fef3c7]', imageSrc: '/components/direnc_220ohm.png' },
+  { id: 'RESISTOR_1K', name: '1kΩ Direnç', icon: '🟤', tag: 'Sinyal Direnci', category: 'passive', color: 'bg-[#fef3c7]', imageSrc: '/components/direnc_1kohm.png' },
+  { id: 'RESISTOR_10K', name: '10kΩ Direnç', icon: '🟤', tag: 'Pull-up Sensör Direnci', category: 'passive', color: 'bg-[#fef3c7]', imageSrc: '/components/direnc_10kohm.png' },
+  { id: 'POTENTIOMETER', name: '10kΩ Potansiyometre', icon: '🎚️', tag: 'Ayarlanabilir Döner Direnç', category: 'passive', color: 'bg-[#e2e8f0]', imageSrc: '/components/potansiyometre.png' },
+  { id: 'PUSH_BUTTON', name: 'Push Buton', icon: '🔘', tag: 'Basmalı Düğme', category: 'passive', color: 'bg-[#f1f5f9]', imageSrc: '/components/tactile_push_button.png' },
+  { id: 'SLIDE_SWITCH', name: 'Sürgülü Anahtar', icon: '🔛', tag: 'Aç/Kapa Switch', category: 'passive', color: 'bg-[#f1f5f9]', imageSrc: '/components/surgulu_anahtar_slide_switch.png' },
 
   // 5. Sensörler
-  { id: 'BLUETOOTH_HC05', name: 'HC-05 Bluetooth Modülü', icon: '📶', tag: 'Kablosuz Seri Haberleşme', category: 'sensor', color: 'bg-[#e0f2fe]' },
-  { id: 'BLUETOOTH_HC06', name: 'HC-06 Bluetooth Modülü', icon: '📶', tag: 'Kablosuz Seri Alıcı', category: 'sensor', color: 'bg-[#e0f2fe]' },
-  { id: 'LDR_DISCRETE', name: 'Foto-direnç (2 Bacaklı LDR)', icon: '☀️', tag: 'Klasik Işığa Duyarlı Direnç', category: 'sensor', color: 'bg-[#fed7aa]' },
-  { id: 'LDR_MODULE', name: 'LDR Sensör Modülü (4 Pinli)', icon: '🎛️', tag: 'KY-018 Karşılaştırıcı Kart Modülü', category: 'sensor', color: 'bg-[#fed7aa]' },
-  { id: 'LDR_SENSOR', name: 'Işık Sensörü (LDR)', icon: '☀️', tag: 'Oda Işığı Seviyesi Ölçer', category: 'sensor', color: 'bg-[#fed7aa]' },
-  { id: 'HCSR04', name: 'HC-SR04 Mesafe Sensörü', icon: '🦇', tag: 'Ultrasonik Mesafe Ölçer', category: 'sensor', color: 'bg-[#bae6fd]' },
-  { id: 'PIR_SENSOR', name: 'PIR Hareket Sensörü', icon: '🚶', tag: 'İnsan ve Vücut Isısı Algılayıcı', category: 'sensor', color: 'bg-[#fed7aa]' },
-  { id: 'DHT11', name: 'DHT22 Sıcaklık & Nem', icon: '🌡️', tag: 'Hava Sıcaklığı ve Nem Ölçer', category: 'sensor', color: 'bg-[#bae6fd]' },
-  { id: 'JOYSTICK_MODULE', name: 'Analog Joystick Modülü', icon: '🕹️', tag: 'X/Y Eksenli Oyun Çubuğu', category: 'sensor', color: 'bg-[#e2e8f0]' },
-  { id: 'SOIL_MOISTURE', name: 'Toprak Nem Sensörü', icon: '🌱', tag: 'Bitki Toprak Nemi Ölçer', category: 'sensor', color: 'bg-[#dcfce7]' },
-  { id: 'RAIN_SENSOR', name: 'Yağmur Sensörü', icon: '🌧️', tag: 'Su Damlası Dedektörü', category: 'sensor', color: 'bg-[#e0f2fe]' },
-  { id: 'SOUND_SENSOR', name: 'Ses Mikrofon Modülü', icon: '🎤', tag: 'Alkış & Gürültü Algılar', category: 'sensor', color: 'bg-[#fed7aa]' },
-  { id: 'MQ2_GAS', name: 'MQ-2 Gaz & Duman', icon: '💨', tag: 'Duman ve Gaz Algılayıcı', category: 'sensor', color: 'bg-[#fef3c7]' },
+  { id: 'BLUETOOTH_HC05', name: 'Bluetooth Modülü (HC-05)', icon: '📶', tag: 'Kablosuz Seri Haberleşme', category: 'sensor', color: 'bg-[#e0f2fe]', imageSrc: '/components/hc_05_bluetooth_modulu.png' },
+  { id: 'LDR_SENSOR', name: 'Işık Sensörü (LDR)', icon: '☀️', tag: 'Oda Işığı Seviyesi Ölçer', category: 'sensor', color: 'bg-[#fed7aa]', imageSrc: '/components/ldr_isik_sensoru.png' },
+  { id: 'HCSR04', name: 'HC-SR04 Mesafe Sensörü', icon: '🦇', tag: 'Ultrasonik Mesafe Ölçer', category: 'sensor', color: 'bg-[#bae6fd]', imageSrc: '/components/hc_sr04_mesafe_sensoru.png' },
+  { id: 'PIR_SENSOR', name: 'PIR Hareket Sensörü', icon: '🚶', tag: 'İnsan ve Vücut Isısı Algılayıcı', category: 'sensor', color: 'bg-[#fed7aa]', imageSrc: '/components/pir_hareket_sensoru.png' },
+  { id: 'DHT11', name: 'DHT22 Sıcaklık & Nem', icon: '🌡️', tag: 'Hava Sıcaklığı ve Nem Ölçer', category: 'sensor', color: 'bg-[#bae6fd]', imageSrc: '/components/dht11_sicaklik_nem.png' },
+  { id: 'JOYSTICK_MODULE', name: 'Analog Joystick Modülü', icon: '🕹️', tag: 'X/Y Eksenli Oyun Çubuğu', category: 'sensor', color: 'bg-[#e2e8f0]', imageSrc: '/components/joystick_modulu.png' },
+  { id: 'SOIL_MOISTURE', name: 'Toprak Nem Sensörü', icon: '🌱', tag: 'Bitki Toprak Nemi Ölçer', category: 'sensor', color: 'bg-[#dcfce7]', imageSrc: '/components/toprak_nem_sensoru.png' },
+  { id: 'RAIN_SENSOR', name: 'Yağmur Sensörü', icon: '🌧️', tag: 'Su Damlası Dedektörü', category: 'sensor', color: 'bg-[#e0f2fe]', imageSrc: '/components/yagmur_sensoru.png' },
+  { id: 'SOUND_SENSOR', name: 'Ses Mikrofon Modülü', icon: '🎤', tag: 'Alkış & Gürültü Algılar', category: 'sensor', color: 'bg-[#fed7aa]', imageSrc: '/components/ses_sensoru_mikrofon.png' },
+  { id: 'MQ2_GAS', name: 'MQ-2 Gaz & Duman', icon: '💨', tag: 'Duman ve Gaz Algılayıcı', category: 'sensor', color: 'bg-[#fef3c7]', imageSrc: '/components/mq2_gaz_sensoru.png' },
 
   // 6. Motorlar, Ses ve Aktüatörler
   { id: 'MOTOR_DRIVER_L293D', name: 'L293D Motor Sürücü', icon: '🚗', tag: 'Çift DC Motor Sürücü Entegresi', category: 'actuator_sound', color: 'bg-[#fed7aa]' },
-  { id: 'MOTOR_DRIVER_L298N', name: 'L298N Motor Sürücü', icon: '🏎️', tag: 'Güçlü Çift Motor Sürücü Modülü', category: 'actuator_sound', color: 'bg-[#fed7aa]' },
-  { id: 'BUZZER', name: 'Piezo Buzzer (Hoparlör)', icon: '🔊', tag: 'Melodi, Alarm ve Bip Sesi', category: 'actuator_sound', color: 'bg-[#e2e8f0]' },
-  { id: 'ACTIVE_BUZZER', name: 'Aktif Buzzer', icon: '📢', tag: 'Sürekli Bip Sesi Verici', category: 'actuator_sound', color: 'bg-[#e2e8f0]' },
-  { id: 'SERVO_SG90', name: 'SG90 Servo Motor', icon: '🦾', tag: '0-180 Derece Dönen Kol', category: 'actuator_sound', color: 'bg-[#bae6fd]' },
-  { id: 'DC_MOTOR_5V', name: '5V DC Motor', icon: '🌀', tag: 'Pervane ve Tekerlek Döndürücü', category: 'actuator_sound', color: 'bg-[#fed7aa]' },
-  { id: 'RELAY_5V', name: '5V Röle Modülü', icon: '⚡', tag: 'Oda Lambası Anahtarı', category: 'actuator_sound', color: 'bg-[#fee2e2]' }
+  { id: 'MOTOR_DRIVER_L298N', name: 'L298N Motor Sürücü', icon: '🏎️', tag: 'Güçlü Çift Motor Sürücü Modülü', category: 'actuator_sound', color: 'bg-[#fed7aa]', imageSrc: '/components/l298n_motor_surucu.png' },
+  { id: 'BUZZER', name: 'Buzzer (Hoparlör)', icon: '🔊', tag: 'Melodi, Alarm ve Bip Sesi', category: 'actuator_sound', color: 'bg-[#e2e8f0]', imageSrc: '/components/buzzer.png' },
+  { id: 'SERVO_SG90', name: 'SG90 Servo Motor', icon: '🦾', tag: '0-180 Derece Dönen Kol', category: 'actuator_sound', color: 'bg-[#bae6fd]', imageSrc: '/components/sg90_mikro_servo.png' },
+  { id: 'DC_MOTOR_5V', name: '5V DC Motor', icon: '🌀', tag: 'Pervane ve Tekerlek Döndürücü', category: 'actuator_sound', color: 'bg-[#fed7aa]', imageSrc: '/components/dc_motor_pervane.png' },
+  { id: 'RELAY_5V', name: '5V Röle Modülü', icon: '⚡', tag: 'Oda Lambası Anahtarı', category: 'actuator_sound', color: 'bg-[#fee2e2]', imageSrc: '/components/tekli_role_modulu.png' }
 ];
-
-const customElectronics = ref<InventoryItem[]>([]);
 
 const categories = [
   { id: 'all', label: 'Tümü', icon: '🌟' },
@@ -343,22 +282,13 @@ const categories = [
   { id: 'light_display', label: 'Işık & Ekran', icon: '💡' },
   { id: 'actuator_sound', label: 'Motor & Ses', icon: '⚙️' },
   { id: 'passive', label: 'Temel Parça', icon: '🎛️' },
-  { id: 'custom', label: 'Özel Eklenenler', icon: '➕' },
 ];
 
-const allElectronics = computed(() => {
-  return [...defaultElectronics, ...customElectronics.value];
-});
-
 const filteredElectronics = computed(() => {
-  let list = allElectronics.value;
+  let list = defaultElectronics;
 
   if (activeCategory.value !== 'all') {
-    if (activeCategory.value === 'custom') {
-      list = list.filter(item => item.isCustom);
-    } else {
-      list = list.filter(item => item.category === activeCategory.value);
-    }
+    list = list.filter(item => item.category === activeCategory.value);
   }
 
   if (searchQuery.value.trim()) {
@@ -376,9 +306,8 @@ const filteredElectronics = computed(() => {
 const selectedCount = computed(() => selectedItems.value.length);
 
 function getCategoryCount(catId: string): number {
-  if (catId === 'all') return allElectronics.value.length;
-  if (catId === 'custom') return customElectronics.value.length;
-  return allElectronics.value.filter(i => i.category === catId).length;
+  if (catId === 'all') return defaultElectronics.length;
+  return defaultElectronics.filter(i => i.category === catId).length;
 }
 
 function isSelected(id: string): boolean {
@@ -416,50 +345,8 @@ function resetToDefault() {
   ];
 }
 
-function saveCustomPart() {
-  if (!newPartName.value.trim()) return;
-  const newId = 'CUSTOM_' + newPartName.value.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_' + Date.now().toString().slice(-4);
-  const item: InventoryItem = {
-    id: newId,
-    name: newPartName.value.trim(),
-    icon: newPartIcon.value.trim() || '🧪',
-    tag: newPartDesc.value.trim() || 'Özel Parça',
-    category: newPartCategory.value,
-    color: 'bg-purple-100',
-    isCustom: true
-  };
-  customElectronics.value.push(item);
-  selectedItems.value.push(newId);
-
-  try {
-    localStorage.setItem('kid_custom_electronics', JSON.stringify(customElectronics.value));
-  } catch {}
-
-  newPartName.value = '';
-  newPartDesc.value = '';
-  newPartIcon.value = '🧪';
-  showAddCustom.value = false;
-}
-
-function removeCustomPart(id: string) {
-  customElectronics.value = customElectronics.value.filter(i => i.id !== id);
-  selectedItems.value = selectedItems.value.filter(i => i !== id);
-  try {
-    localStorage.setItem('kid_custom_electronics', JSON.stringify(customElectronics.value));
-  } catch {}
-}
-
 function handleSave() {
   emit('save', selectedItems.value);
   emit('close');
 }
-
-onMounted(() => {
-  try {
-    const saved = localStorage.getItem('kid_custom_electronics');
-    if (saved) {
-      customElectronics.value = JSON.parse(saved);
-    }
-  } catch {}
-});
 </script>

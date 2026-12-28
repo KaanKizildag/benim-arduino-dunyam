@@ -214,7 +214,7 @@ const PROJECT_IDEAS: RawProjectIdea[] = [
     category: 'Robotik',
     difficulty: '⭐⭐ Orta',
     description: 'Tıpkı gerçek bir ayçiçeği gibi, iki LDR sensöründen hangisine daha çok ışık geliyorsa servo motor o yöne döner!',
-    requiredKeys: ['LDR_DISCRETE', 'SERVO_SG90'],
+    requiredKeys: ['LDR_SENSOR', 'SERVO_SG90'],
     partsNames: ['2x 2 Bacaklı LDR', '2x 10kΩ Direnç', 'SG90 Servo'],
     prompt: '2 bacaklı ldr sensörü ile günebakan projesi yapmak istiyorum. 2 tane ldr sensörüm var. hangisinden ışık fazla geliyorsa servo motor o yöne doğru hareket etmeli.'
   },
@@ -236,7 +236,7 @@ const PROJECT_IDEAS: RawProjectIdea[] = [
     category: 'Sensörlü',
     difficulty: '⭐ Başlangıç',
     description: 'Hava karardığında LDR sensörü bunu hisseder ve sarı gece lambasını otomatik yakar; aydınlık olunca söndürür.',
-    requiredKeys: ['LDR_DISCRETE', 'LED_YELLOW'],
+    requiredKeys: ['LDR_SENSOR', 'LED_YELLOW'],
     partsNames: ['LDR Işık Sensörü', '10kΩ Direnç', 'Sarı LED', '220Ω Direnç'],
     prompt: 'LDR ışık sensörü ile ortam karanlık olduğunda sarı LED yansın, aydınlık olduğunda LED sönsün.'
   },
@@ -258,7 +258,7 @@ const PROJECT_IDEAS: RawProjectIdea[] = [
     category: 'Sensörlü',
     difficulty: '⭐ Başlangıç',
     description: 'Sabah güneş doğup oda aydınlandığında LDR sensörü uyanır ve neşeli bir bip uyarısı ile seni uyandırır!',
-    requiredKeys: ['LDR_DISCRETE', 'BUZZER'],
+    requiredKeys: ['LDR_SENSOR', 'BUZZER'],
     partsNames: ['LDR Işık Sensörü', '10kΩ Direnç', 'Buzzer'],
     prompt: 'LDR ışık sensörü üzerine güçlü ışık düştüğünde buzzer ile sabah uyandırma alarmı çalsın.'
   },
@@ -343,9 +343,9 @@ const PROJECT_IDEAS: RawProjectIdea[] = [
 
 const processedProjects = computed(() => {
   const invSet = new Set((props.selectedInventory || []).map(i => i.toUpperCase()));
-  // LDR_SENSOR veya LDR_MODULE varsa LDR_DISCRETE de eşleşsin
-  if (invSet.has('LDR_SENSOR') || invSet.has('LDR_MODULE')) {
-    invSet.add('LDR_DISCRETE');
+  // Eski LDR_DISCRETE veya LDR_MODULE kayıtları varsa LDR_SENSOR ile eşleştir
+  if (invSet.has('LDR_DISCRETE') || invSet.has('LDR_MODULE')) {
+    invSet.add('LDR_SENSOR');
   }
 
   return PROJECT_IDEAS.map(idea => {
