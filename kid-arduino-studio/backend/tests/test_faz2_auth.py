@@ -187,6 +187,34 @@ class TestFaz2Authentication(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["user"]["role"], "super_admin")
 
+    def test_env_initial_super_admin_login_bootstraps_automatically(self):
+        prev_u = os.environ.get("INITIAL_SUPER_ADMIN_USERNAME")
+        prev_e = os.environ.get("INITIAL_SUPER_ADMIN_EMAIL")
+        prev_p = os.environ.get("INITIAL_SUPER_ADMIN_PASSWORD")
+        try:
+            os.environ["INITIAL_SUPER_ADMIN_USERNAME"] = "env_super_admin"
+            os.environ["INITIAL_SUPER_ADMIN_EMAIL"] = "env_admin@example.org"
+            os.environ["INITIAL_SUPER_ADMIN_PASSWORD"] = "EnvAdminPass!42"
+
+            client = TestClient(app)
+            resp = client.post(
+                "/api/auth/login",
+                json={"identifier": "env_super_admin", "password": "EnvAdminPass!42"},
+            )
+            self.assertEqual(resp.status_code, 200, resp.text)
+            self.assertEqual(resp.json()["user"]["role"], "super_admin")
+            self.assertEqual(resp.json()["user"]["email"], "env_admin@example.org")
+        finally:
+            for k, v in (
+                ("INITIAL_SUPER_ADMIN_USERNAME", prev_u),
+                ("INITIAL_SUPER_ADMIN_EMAIL", prev_e),
+                ("INITIAL_SUPER_ADMIN_PASSWORD", prev_p),
+            ):
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()

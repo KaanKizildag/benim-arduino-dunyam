@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -5,10 +6,12 @@ import time
 import uuid
 from typing import List, Optional, Dict, Any, Set, Tuple, Callable, Generator
 import httpx
-from dotenv import load_dotenv
+
+from app.config import DEFAULT_MODEL, get_api_key_for_model, load_backend_env, read_env_value
 
 # LiteLLM'in internete erişmeye çalışıp beklemesini önlemek için yerel maliyet haritasını kullan
 os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+load_backend_env()
 
 
 def _get_litellm():
@@ -58,8 +61,6 @@ from app.repositories.ai_logs_repo import (
     record_ai_log,
     clear_ai_logs,
 )
-
-load_dotenv()
 
 # ---------------------------------------------------------
 # Desteklenen Standart Wokwi Bileşenleri ve Pin Sözlüğü
@@ -1332,176 +1333,233 @@ def parse_validate_or_repair(
     return None
 
 
-def get_installed_ollama_models(ollama_url: str = "http://127.0.0.1:11434") -> List[Dict[str, Any]]:
-    """Yerel Ollama sunucusundaki kurulu modelleri döner."""
-    try:
-        res = httpx.get(f"{ollama_url}/api/tags", timeout=3.0)
-        if res.status_code == 200:
-            data = res.json()
-            models = []
-            for m in data.get("models", []):
-                name = m.get("name")
-                if not name or "embed" in name:
-                    continue
-                size_mb = round(m.get("size", 0) / (1024 * 1024), 1)
-                size_str = f"{size_mb} MB" if size_mb < 1000 else f"{round(size_mb/1024, 2)} GB"
-                models.append({
-                    "id": f"ollama/{name}",
-                    "name": f"{name} ({size_str})",
-                    "raw_name": name,
-                    "provider": "local",
-                    "category": "Yerel (Ollama)",
-                    "badge": "💻 Yerel"
-                })
-            return models
-    except Exception:
-        pass
-    return []
+_PROVIDER_MODELS_CACHE: Dict[Tuple[str, str], Tuple[float, List[Dict[str, Any]], Optional[str]]] = {}
+_PROVIDER_MODELS_CACHE_TTL = 60.0
+
+_FALLBACK_PROVIDER_MODELS: Dict[str, List[Dict[str, Any]]] = {
+    "gemini": [
+        {"id": "gemini/gemini-2.5-flash", "name": "Gemini 2.5 Flash", "raw_name": "gemini-2.5-flash", "provider": "gemini", "category": "Google Gemini"},
+        {"id": "gemini/gemini-2.5-pro", "name": "Gemini 2.5 Pro", "raw_name": "gemini-2.5-pro", "provider": "gemini", "category": "Google Gemini"},
+    ],
+    "openai": [
+        {"id": "gpt-4.1-mini", "name": "GPT-4.1 Mini", "raw_name": "gpt-4.1-mini", "provider": "openai", "category": "OpenAI"},
+        {"id": "gpt-4o-mini", "name": "GPT-4o Mini", "raw_name": "gpt-4o-mini", "provider": "openai", "category": "OpenAI"},
+        {"id": "gpt-4o", "name": "GPT-4o", "raw_name": "gpt-4o", "provider": "openai", "category": "OpenAI"},
+    ],
+    "anthropic": [
+        {"id": "claude-3-5-haiku-20241022", "name": "Claude 3.5 Haiku", "raw_name": "claude-3-5-haiku-20241022", "provider": "anthropic", "category": "Anthropic Claude"},
+        {"id": "claude-3-5-sonnet-20241022", "name": "Claude 3.5 Sonnet", "raw_name": "claude-3-5-sonnet-20241022", "provider": "anthropic", "category": "Anthropic Claude"},
+    ],
+}
 
 
-def get_gemini_available_models(api_key: Optional[str] = None) -> List[Dict[str, Any]]:
-    """
-    Google Gemini API üzerinden (eğer geçerli bir API key / token verilmişse gerçek zamanlı sorgulayarak,
-    verilmemişse varsayılan güncel Gemini modellerini kullanarak) seçilebilir Gemini modellerini döner.
-    """
-    default_gemini_models = [
-        {"id": "gemini/gemini-3.8-flash", "name": "Gemini 3.8 Flash (En Yeni & Önerilen)", "raw_name": "gemini-3.8-flash", "provider": "gemini", "category": "Google Gemini", "badge": "☁️ Bulut"},
-        {"id": "gemini/gemini-3.5-flash-lite", "name": "Gemini 3.5 Flash Lite (Hızlı & Ekonomik)", "raw_name": "gemini-3.5-flash-lite", "provider": "gemini", "category": "Google Gemini", "badge": "☁️ Bulut"},
-        {"id": "gemini/gemini-2.5-flash", "name": "Gemini 2.5 Flash (Legacy)", "raw_name": "gemini-2.5-flash", "provider": "gemini", "category": "Google Gemini", "badge": "☁️ Bulut"},
-        {"id": "gemini/gemini-2.5-pro", "name": "Gemini 2.5 Pro (Legacy)", "raw_name": "gemini-2.5-pro", "provider": "gemini", "category": "Google Gemini", "badge": "☁️ Bulut"},
+def _fetch_gemini_models_live(api_key: str) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    res = httpx.get(
+        f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}",
+        timeout=5.0,
+    )
+    if res.status_code in (400, 401, 403):
+        return [], "Gemini API anahtarı geçersiz veya yetkisiz."
+    if res.status_code != 200:
+        return [], f"Gemini model listesi alınamadı (HTTP {res.status_code})."
+
+    data = res.json()
+    fetched: List[Dict[str, Any]] = []
+    seen_ids: Set[str] = set()
+    for m in data.get("models", []):
+        methods = m.get("supportedGenerationMethods") or []
+        if "generateContent" not in methods:
+            continue
+        raw_name = str(m.get("name") or "").replace("models/", "").strip()
+        if not raw_name.startswith("gemini-"):
+            continue
+        if any(skip in raw_name for skip in ("embedding", "aqa", "imagen", "veo", "tts", "audio", "live", "robotics", "computer-use")):
+            continue
+        full_id = f"gemini/{raw_name}"
+        if full_id in seen_ids:
+            continue
+        seen_ids.add(full_id)
+        display_name = str(m.get("displayName") or raw_name).strip()
+        fetched.append({
+            "id": full_id,
+            "name": f"{display_name} ({raw_name})" if display_name.lower() != raw_name.lower() else raw_name,
+            "raw_name": raw_name,
+            "provider": "gemini",
+            "category": "Google Gemini",
+        })
+
+    priority = [
+        "gemini-2.5-flash",
+        "gemini-2.5-pro",
+        "gemini-2.0-flash",
+        "gemini-2.0-flash-lite",
     ]
+    fetched.sort(key=lambda x: (
+        priority.index(x["raw_name"]) if x["raw_name"] in priority else 99,
+        x["raw_name"],
+    ))
+    return fetched, None
 
-    effective_key = (api_key or os.getenv("GEMINI_API_KEY") or "").strip()
-    if not effective_key:
-        return default_gemini_models
+
+def _fetch_openai_models_live(api_key: str) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    res = httpx.get(
+        "https://api.openai.com/v1/models",
+        headers={"Authorization": f"Bearer {api_key}"},
+        timeout=5.0,
+    )
+    if res.status_code in (401, 403):
+        return [], "OpenAI API anahtarı geçersiz veya yetkisiz."
+    if res.status_code != 200:
+        return [], f"OpenAI model listesi alınamadı (HTTP {res.status_code})."
+
+    data = res.json()
+    fetched: List[Dict[str, Any]] = []
+    seen_ids: Set[str] = set()
+    skip_tokens = (
+        "realtime", "audio", "tts", "transcribe", "search", "image",
+        "whisper", "dall-e", "embedding", "moderation", "instruct",
+        "babbage", "davinci", "sora", "codex",
+    )
+    for m in data.get("data", []):
+        raw_name = str(m.get("id") or "").strip()
+        low = raw_name.lower()
+        if not raw_name or raw_name in seen_ids:
+            continue
+        if not (low.startswith("gpt-") or low.startswith("o1") or low.startswith("o3") or low.startswith("o4") or low.startswith("chatgpt-")):
+            continue
+        if any(skip in low for skip in skip_tokens):
+            continue
+        seen_ids.add(raw_name)
+        fetched.append({
+            "id": raw_name,
+            "name": raw_name,
+            "raw_name": raw_name,
+            "provider": "openai",
+            "category": "OpenAI",
+        })
+
+    priority = [
+        "gpt-4.1-mini",
+        "gpt-4.1",
+        "gpt-4.1-nano",
+        "gpt-4o-mini",
+        "gpt-4o",
+        "o4-mini",
+        "o3-mini",
+    ]
+    fetched.sort(key=lambda x: (
+        priority.index(x["raw_name"]) if x["raw_name"] in priority else 99,
+        x["raw_name"],
+    ))
+    return fetched, None
+
+
+def _fetch_anthropic_models_live(api_key: str) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    res = httpx.get(
+        "https://api.anthropic.com/v1/models",
+        headers={
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+        },
+        timeout=5.0,
+    )
+    if res.status_code in (401, 403):
+        return [], "Anthropic API anahtarı geçersiz veya yetkisiz."
+    if res.status_code != 200:
+        return [], f"Anthropic model listesi alınamadı (HTTP {res.status_code})."
+
+    data = res.json()
+    fetched: List[Dict[str, Any]] = []
+    seen_ids: Set[str] = set()
+    for m in data.get("data", []):
+        raw_name = str(m.get("id") or "").strip()
+        if not raw_name or not raw_name.startswith("claude-") or raw_name in seen_ids:
+            continue
+        seen_ids.add(raw_name)
+        display_name = str(m.get("display_name") or raw_name).strip()
+        fetched.append({
+            "id": raw_name,
+            "name": f"{display_name} ({raw_name})" if display_name.lower() != raw_name.lower() else raw_name,
+            "raw_name": raw_name,
+            "provider": "anthropic",
+            "category": "Anthropic Claude",
+        })
+
+    return fetched, None
+
+
+def fetch_models_for_provider(
+    provider: str,
+    api_key: Optional[str],
+    force_refresh: bool = False,
+) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    """
+    Verilen sağlayıcı ve API anahtarı için kullanılabilir modelleri canlı sorgular.
+    API anahtarı boşsa boş liste döner (token girilmeden model listelenmez).
+    """
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        return [], None
+
+    key_hash = hashlib.sha256(clean_key.encode("utf-8")).hexdigest()[:16]
+    cache_key = (provider, key_hash)
+    now = time.time()
+    if not force_refresh and cache_key in _PROVIDER_MODELS_CACHE:
+        ts, cached_models, cached_err = _PROVIDER_MODELS_CACHE[cache_key]
+        if now - ts < _PROVIDER_MODELS_CACHE_TTL:
+            return cached_models, cached_err
 
     try:
-        res = httpx.get(
-            f"https://generativelanguage.googleapis.com/v1beta/models?key={effective_key}",
-            timeout=5.0
-        )
-        if res.status_code == 200:
-            data = res.json()
-            fetched: List[Dict[str, Any]] = []
-            seen_ids: Set[str] = set()
-            for m in data.get("models", []):
-                methods = m.get("supportedGenerationMethods") or []
-                if "generateContent" not in methods:
-                    continue
-                raw_name = str(m.get("name") or "").replace("models/", "").strip()
-                if not raw_name.startswith("gemini-"):
-                    continue
-                # Sadece metin/kod üretim modellerini al (vision/embedding/tts/imagen hariç)
-                if any(skip in raw_name for skip in ("embedding", "aqa", "imagen", "veo", "tts", "audio", "live")):
-                    continue
-                full_id = f"gemini/{raw_name}"
-                if full_id in seen_ids:
-                    continue
-                seen_ids.add(full_id)
-                display_name = str(m.get("displayName") or raw_name).strip()
-                fetched.append({
-                    "id": full_id,
-                    "name": f"{display_name} ({raw_name})",
-                    "raw_name": raw_name,
-                    "provider": "gemini",
-                    "category": "Google Gemini",
-                    "badge": "☁️ Bulut"
-                })
-            if fetched:
-                # Önemli modelleri (3.8-flash, 3.5-flash-lite, 2.5-flash, 2.5-pro) üstte sırala
-                priority = [
-                    "gemini-3.8-flash", "gemini-3.5-flash-lite",
-                    "gemini-2.5-flash", "gemini-2.5-pro"
-                ]
-                fetched.sort(key=lambda x: (
-                    priority.index(x["raw_name"]) if x["raw_name"] in priority else 99,
-                    x["raw_name"]
-                ))
-                return fetched
+        if provider == "gemini":
+            models, err = _fetch_gemini_models_live(clean_key)
+        elif provider == "openai":
+            models, err = _fetch_openai_models_live(clean_key)
+        elif provider == "anthropic":
+            models, err = _fetch_anthropic_models_live(clean_key)
+        else:
+            return [], f"Desteklenmeyen sağlayıcı: {provider}"
     except Exception as e:
-        print(f"[Gemini Models] API'den model listesi çekilemedi, varsayılan liste kullanılıyor: {e}")
+        print(f"[{provider} Models] API'ye ulaşılamadı, yedek liste kullanılıyor: {e}")
+        models = list(_FALLBACK_PROVIDER_MODELS.get(provider, []))
+        err = "Sağlayıcı API'sine ulaşılamadı; temel modeller listelendi."
 
-    return default_gemini_models
+    _PROVIDER_MODELS_CACHE[cache_key] = (now, models, err)
+    return models, err
 
 
 def get_all_available_models(
-    ollama_url: str = "http://127.0.0.1:11434",
-    gemini_api_key: Optional[str] = None
+    gemini_api_key: Optional[str] = None,
+    openai_api_key: Optional[str] = None,
+    anthropic_api_key: Optional[str] = None,
+    force_refresh: bool = False,
 ) -> Dict[str, Any]:
-    """Tüm yerel ve bulut modelleri ve yapılandırma durumlarını listeler."""
-    local_models = get_installed_ollama_models(ollama_url)
-    ollama_running = len(local_models) > 0
-
-    gemini_models = get_gemini_available_models(gemini_api_key)
-
-    other_cloud_models = [
-        {"id": "gpt-4o-mini", "name": "GPT-4o Mini (Hızlı & Ekonomik)", "raw_name": "gpt-4o-mini", "provider": "openai", "category": "OpenAI", "badge": "☁️ Bulut"},
-        {"id": "gpt-4o", "name": "GPT-4o (Amiral Gemisi)", "raw_name": "gpt-4o", "provider": "openai", "category": "OpenAI", "badge": "☁️ Bulut"},
-        {"id": "gpt-4.1-mini", "name": "GPT-4.1 Mini (Yeni Nesil Kodlama)", "raw_name": "gpt-4.1-mini", "provider": "openai", "category": "OpenAI", "badge": "☁️ Bulut"},
-        {"id": "claude-3-5-haiku-20241022", "name": "Claude 3.5 Haiku (Hızlı & Canlı)", "raw_name": "claude-3-5-haiku-20241022", "provider": "anthropic", "category": "Anthropic Claude", "badge": "☁️ Bulut"},
-        {"id": "claude-3-5-sonnet-20241022", "name": "Claude 3.5 Sonnet (Kodlama Uzmanı)", "raw_name": "claude-3-5-sonnet-20241022", "provider": "anthropic", "category": "Anthropic Claude", "badge": "☁️ Bulut"},
-    ]
-
-    cloud_models = gemini_models + other_cloud_models
-
-    configured_keys = {
-        "gemini": bool(gemini_api_key or os.getenv("GEMINI_API_KEY")),
-        "openai": bool(os.getenv("OPENAI_API_KEY")),
-        "anthropic": bool(os.getenv("ANTHROPIC_API_KEY")),
+    """Token tanımlı bulut sağlayıcılarındaki kullanılabilir modelleri listeler."""
+    keys = {
+        "gemini": (gemini_api_key if gemini_api_key is not None else read_env_value("GEMINI_API_KEY")).strip(),
+        "openai": (openai_api_key if openai_api_key is not None else read_env_value("OPENAI_API_KEY")).strip(),
+        "anthropic": (anthropic_api_key if anthropic_api_key is not None else read_env_value("ANTHROPIC_API_KEY")).strip(),
     }
 
-    default_model = "ollama/qwen2.5-coder:1.5b" if any(m["id"] == "ollama/qwen2.5-coder:1.5b" for m in local_models) else (
-        local_models[0]["id"] if local_models else "gemini/gemini-2.5-flash"
-    )
+    by_provider: Dict[str, List[Dict[str, Any]]] = {}
+    errors: Dict[str, Optional[str]] = {}
+    cloud_models: List[Dict[str, Any]] = []
+
+    for provider in ("gemini", "openai", "anthropic"):
+        models, err = fetch_models_for_provider(provider, keys[provider], force_refresh=force_refresh)
+        by_provider[provider] = models
+        errors[provider] = err
+        cloud_models.extend(models)
+
+    configured_keys = {p: bool(keys[p]) for p in ("gemini", "openai", "anthropic")}
+    default_model = cloud_models[0]["id"] if cloud_models else DEFAULT_MODEL
 
     return {
-        "ollama_active": ollama_running,
         "default_model": default_model,
-        "local_models": local_models,
         "cloud_models": cloud_models,
-        "configured_keys": configured_keys
+        "by_provider": by_provider,
+        "errors": errors,
+        "configured_keys": configured_keys,
     }
-
-
-def generate_with_ollama(model_name: str, prompt: str, inventory: List[str], ollama_url: str = "http://127.0.0.1:11434") -> ProjeTasarimi:
-    clean_model = model_name.replace("ollama/", "")
-    user_prompt = f"""KULLANICI PROJE HAYALİ:
-"{prompt}"
-
-KULLANICININ MALZEME ÇANTASI (ENVANTER):
-{json.dumps(inventory, ensure_ascii=False)}
-
-Yukarıdaki hayali ve envanteri kullanarak standart Netlist şeması ile tam bir Arduino projesi tasarla. Tek satır (minified, girintisiz) JSON döndür."""
-
-    def call_ollama(custom_user_prompt: str) -> str:
-        res = httpx.post(
-            f"{ollama_url}/api/generate",
-            json={
-                "model": clean_model,
-                "system": SYSTEM_PROMPT,
-                "prompt": custom_user_prompt,
-                "stream": False,
-                "format": "json",
-                "options": {
-                    "temperature": 0.1,
-                    "num_predict": 550
-                }
-            },
-            timeout=120.0
-        )
-        if res.status_code == 200:
-            return res.json().get("response", "")
-        raise RuntimeError(f"Ollama HTTP {res.status_code}")
-
-    try:
-        raw_first = call_ollama(user_prompt)
-        validated = parse_validate_or_repair(raw_first, call_ollama, prompt, inventory)
-        if validated is not None:
-            return validated
-    except Exception as e:
-        print(f"Ollama üretimi başarısız: {e}")
-
-    return select_best_mock_project(prompt)
 
 
 def generate_with_litellm(model_name: str, prompt: str, inventory: List[str], api_key: Optional[str] = None) -> ProjeTasarimi:
@@ -1554,32 +1612,12 @@ def generate_project_idea(
     prompt: str,
     inventory: List[str],
     model: str = "default",
-    ollama_url: str = "http://127.0.0.1:11434",
     api_key: Optional[str] = None
 ) -> ProjeTasarimi:
-    models_info = get_all_available_models(ollama_url)
-    chosen_model = model if model != "default" and model is not None else models_info["default_model"]
-
-    if chosen_model.startswith("ollama/") or chosen_model == "local":
-        if models_info["ollama_active"]:
-            local_ids = [m["id"] for m in models_info.get("local_models", [])]
-            if chosen_model not in local_ids and models_info.get("default_model"):
-                chosen_model = models_info["default_model"]
-            return generate_with_ollama(chosen_model, prompt, inventory, ollama_url)
-        else:
-            return select_best_mock_project(prompt)
-
-    if not api_key:
-        if "gemini" in chosen_model:
-            api_key = os.getenv("GEMINI_API_KEY")
-        elif "gpt" in chosen_model:
-            api_key = os.getenv("OPENAI_API_KEY")
-        elif "claude" in chosen_model:
-            api_key = os.getenv("ANTHROPIC_API_KEY")
-
-    if api_key:
-        return generate_with_litellm(chosen_model, prompt, inventory, api_key)
-
+    chosen_model = model if model != "default" and model is not None else DEFAULT_MODEL
+    effective_key = api_key or get_api_key_for_model(chosen_model)
+    if effective_key:
+        return generate_with_litellm(chosen_model, prompt, inventory, effective_key)
     return select_best_mock_project(prompt)
 
 
@@ -1593,16 +1631,10 @@ def fix_arduino_code(
     project_context: str = "",
     model: Optional[str] = None,
     api_key: Optional[str] = None,
-    ollama_url: Optional[str] = None,
 ) -> str:
     """Derleme veya yükleme hatasını analiz edip düzelten kendini iyileştirme fonksiyonu."""
-    chosen_model = (model or "").strip() or "ollama/qwen2.5-coder:1.5b"
-    active_ollama_url = (
-        ollama_url
-        or os.getenv("OLLAMA_API_BASE")
-        or os.getenv("OLLAMA_URL")
-        or "http://127.0.0.1:11434"
-    ).rstrip("/")
+    chosen_model = (model or "").strip() or DEFAULT_MODEL
+    effective_key = api_key or get_api_key_for_model(chosen_model)
     prompt = f"""Aşağıdaki Arduino Uno kodunda derleme/yükleme hatası oluştu.
 LÜTFEN HATAYI DÜZELT VE SADECE DÜZELTİLMİŞ C++ ARDUINO KODUNU DÖNDÜR.
 Değişken, sabit ve fonksiyon adlarında Türkçe harf (ç, ğ, ı, İ, ö, ş, ü) KULLANMA; sadece İngilizce harf, rakam ve alt çizgi kullan.
@@ -1619,31 +1651,17 @@ PROJE BAĞLAMI:
 {project_context}
 """
     try:
-        if chosen_model.startswith("ollama/"):
-            clean_model = chosen_model.replace("ollama/", "", 1)
-            res = httpx.post(
-                f"{active_ollama_url}/api/generate",
-                json={
-                    "model": clean_model,
-                    "prompt": prompt,
-                    "stream": False,
-                    "options": {"temperature": 0.1},
-                },
-                timeout=90.0,
-            )
-            res.raise_for_status()
-            out = (res.json().get("response") or "").strip()
-        else:
-            litellm = _get_litellm()
-            completion_kwargs: Dict[str, Any] = {
-                "model": chosen_model,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.1,
-            }
-            if api_key:
-                completion_kwargs["api_key"] = api_key
-            res = litellm.completion(**completion_kwargs)
-            out = (res.choices[0].message.content or "").strip()
+        if not effective_key:
+            return code
+        litellm = _get_litellm()
+        completion_kwargs: Dict[str, Any] = {
+            "model": chosen_model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.1,
+            "api_key": effective_key,
+        }
+        res = litellm.completion(**completion_kwargs)
+        out = (res.choices[0].message.content or "").strip()
 
         if not out:
             return code
@@ -2079,8 +2097,7 @@ def repair_circuit_with_llm(
     prompt: str,
     inventory: List[str],
     chosen_model: str,
-    provider_used: str,
-    ollama_url: str = "http://127.0.0.1:11434",
+    provider_used: str = "litellm",
     api_key: Optional[str] = None,
     max_attempts: int = 2,
     progress_callback: Optional[Callable[[int, int, List[str]], None]] = None
@@ -2177,43 +2194,22 @@ def repair_circuit_with_llm(
             )
 
             repaired_text: Optional[str] = None
-            if provider_used == "ollama":
-                clean_model = chosen_model.replace("ollama/", "")
-                payload = {
-                    "model": clean_model,
-                    "system": ONE_SHOT_SYSTEM_PROMPT,
-                    "prompt": repair_prompt,
-                    "stream": False,
-                    "options": {
-                        "temperature": 0.1,
-                        "num_predict": 2500
-                    }
-                }
-                if not any(k in clean_model.lower() for k in ("deepseek-r1", "qwq", "r1")):
-                    payload["format"] = "json"
-                try:
-                    res = httpx.post(f"{ollama_url}/api/generate", json=payload, timeout=90.0)
-                    if res.status_code == 200:
-                        repaired_text = res.json().get("response", "")
-                except Exception as e:
-                    print(f"[Circuit Repair AI] Ollama repair çağrısı hatası: {e}")
-            else:
-                try:
-                    completion = _get_litellm().completion
-                    resp = completion(
-                        model=chosen_model,
-                        messages=[
-                            {"role": "system", "content": ONE_SHOT_SYSTEM_PROMPT},
-                            {"role": "user", "content": repair_prompt}
-                        ],
-                        response_format={"type": "json_object"},
-                        api_key=api_key,
-                        temperature=0.1,
-                        max_tokens=2500
-                    )
-                    repaired_text = resp.choices[0].message.content
-                except Exception as e:
-                    print(f"[Circuit Repair AI] Cloud AI repair çağrısı hatası: {e}")
+            try:
+                completion = _get_litellm().completion
+                resp = completion(
+                    model=chosen_model,
+                    messages=[
+                        {"role": "system", "content": ONE_SHOT_SYSTEM_PROMPT},
+                        {"role": "user", "content": repair_prompt}
+                    ],
+                    response_format={"type": "json_object"},
+                    api_key=api_key,
+                    temperature=0.1,
+                    max_tokens=2500
+                )
+                repaired_text = resp.choices[0].message.content
+            except Exception as e:
+                print(f"[Circuit Repair AI] Cloud AI repair çağrısı hatası: {e}")
 
             if repaired_text and repaired_text.strip():
                 latest_text = repaired_text
@@ -2234,7 +2230,6 @@ def generate_full_project_one_shot(
     prompt: str,
     inventory: List[str],
     model: str = "default",
-    ollama_url: str = "http://127.0.0.1:11434",
     api_key: Optional[str] = None
 ) -> ProjeTasarimi:
     """
@@ -2248,81 +2243,37 @@ def generate_full_project_one_shot(
     if not val.is_valid:
         raise RuntimeError(val.user_message)
 
-    models_info = get_all_available_models(ollama_url)
-    chosen_model = model if model != "default" and model is not None else models_info["default_model"]
+    chosen_model = model if model != "default" and model is not None else DEFAULT_MODEL
 
     user_prompt = f"""KULLANICI PROJE İSTEĞİ: "{prompt}"
 Yukarıdaki isteğe göre SADECE istenen parçaları içeren `netlist` (components + connections) ve aynı pinleri kullanan `arduino_kodu` alanlarını içeren tek bir geçerli JSON nesnesi üret. Sadece JSON döndür."""
 
     raw_text: Optional[str] = None
-    provider_used = "ollama" if (chosen_model.startswith("ollama/") or chosen_model == "local") else "litellm"
+    provider_used = "litellm"
     t0 = time.time()
     error_note: Optional[str] = None
 
-    if provider_used == "ollama":
-        if models_info["ollama_active"]:
-            local_ids = [m["id"] for m in models_info.get("local_models", [])]
-            if chosen_model not in local_ids and models_info.get("default_model"):
-                chosen_model = models_info["default_model"]
-            clean_model = chosen_model.replace("ollama/", "")
-            is_reasoning_model = any(k in clean_model.lower() for k in ("deepseek-r1", "qwq", "r1"))
-            ollama_payload: Dict[str, Any] = {
-                "model": clean_model,
-                "system": ONE_SHOT_SYSTEM_PROMPT,
-                "prompt": user_prompt,
-                "stream": False,
-                "options": {
-                    "temperature": 0.1,
-                    "num_predict": 2500 if is_reasoning_model else 1200
-                }
-            }
-            # Reasoning modelleri (<think>...</think>) format="json" zorlandığında boş "{}" döndürebildiği için
-            # yalnızca standart modellerde format="json" kullanıyoruz; clean_llm_json_response <think> bloğunu temizler.
-            if not is_reasoning_model:
-                ollama_payload["format"] = "json"
-
-            try:
-                res = httpx.post(
-                    f"{ollama_url}/api/generate",
-                    json=ollama_payload,
-                    timeout=180.0
-                )
-                if res.status_code == 200:
-                    raw_text = res.json().get("response", "")
-                else:
-                    error_note = f"Ollama HTTP {res.status_code}: {res.text[:200]}"
-            except Exception as e:
-                error_note = f"Ollama bağlantı/zaman aşımı hatası: {e}"
-                print(f"[One-Shot AI] {error_note}")
-        else:
-            error_note = f"Yerel Ollama servisi ({ollama_url}) çalışmıyor veya ulaşılamıyor."
+    effective_key = api_key or get_api_key_for_model(chosen_model)
+    if effective_key:
+        api_key = effective_key
+        try:
+            completion = _get_litellm().completion
+            response = completion(
+                model=chosen_model,
+                messages=[
+                    {"role": "system", "content": ONE_SHOT_SYSTEM_PROMPT},
+                    {"role": "user", "content": user_prompt}
+                ],
+                response_format={"type": "json_object"},
+                api_key=api_key,
+                temperature=0.2
+            )
+            raw_text = response.choices[0].message.content
+        except Exception as e:
+            error_note = f"Bulut AI ({chosen_model}) hatası: {e}"
+            print(f"[One-Shot AI] {error_note}")
     else:
-        if not api_key:
-            if "gemini" in chosen_model:
-                api_key = os.getenv("GEMINI_API_KEY")
-            elif "gpt" in chosen_model:
-                api_key = os.getenv("OPENAI_API_KEY")
-            elif "claude" in chosen_model:
-                api_key = os.getenv("ANTHROPIC_API_KEY")
-        if api_key:
-            try:
-                completion = _get_litellm().completion
-                response = completion(
-                    model=chosen_model,
-                    messages=[
-                        {"role": "system", "content": ONE_SHOT_SYSTEM_PROMPT},
-                        {"role": "user", "content": user_prompt}
-                    ],
-                    response_format={"type": "json_object"},
-                    api_key=api_key,
-                    temperature=0.2
-                )
-                raw_text = response.choices[0].message.content
-            except Exception as e:
-                error_note = f"Bulut AI ({chosen_model}) hatası: {e}"
-                print(f"[One-Shot AI] {error_note}")
-        else:
-            error_note = f"Seçilen bulut modeli ('{chosen_model}') için API anahtarı girilmemiş."
+        error_note = f"Seçilen bulut modeli ('{chosen_model}') için API anahtarı girilmemiş."
 
     duration_ms = int((time.time() - t0) * 1000)
 
@@ -2351,7 +2302,6 @@ Yukarıdaki isteğe göre SADECE istenen parçaları içeren `netlist` (componen
             inventory=inventory,
             chosen_model=chosen_model,
             provider_used=provider_used,
-            ollama_url=ollama_url,
             api_key=api_key,
             max_attempts=2
         )
@@ -2367,7 +2317,6 @@ Yukarıdaki isteğe göre SADECE istenen parçaları içeren `netlist` (componen
             arduino_kodu=raw_code,
             chosen_model=chosen_model,
             provider_used=provider_used,
-            ollama_url=ollama_url,
             api_key=api_key,
             clean_json_fn=clean_llm_json_response
         )
@@ -2551,7 +2500,6 @@ def generate_full_project_stream(
     prompt: str,
     inventory: List[str],
     model: str = "default",
-    ollama_url: str = "http://127.0.0.1:11434",
     api_key: Optional[str] = None
 ) -> Generator[str, None, None]:
     """
@@ -2573,8 +2521,7 @@ def generate_full_project_stream(
         })
         return
 
-    models_info = get_all_available_models(ollama_url)
-    chosen_model = model if model != "default" and model is not None else models_info["default_model"]
+    chosen_model = model if model != "default" and model is not None else DEFAULT_MODEL
 
     # 0.5. Token Tasarrufu & Hızlı Yanıt: Önbellek (Cache) Kontrolü
     cached = get_cached_project(prompt, inventory, chosen_model)
@@ -2631,7 +2578,7 @@ Yukarıdaki isteğe göre SADECE istenen parçaları içeren `netlist` (componen
         "progressPercent": 15
     })
 
-    provider_used = "ollama" if (chosen_model.startswith("ollama/") or chosen_model == "local") else "litellm"
+    provider_used = "litellm"
     t0 = time.time()
     accumulated_text = ""
     error_note: Optional[str] = None
@@ -2755,76 +2702,30 @@ Yukarıdaki isteğe göre SADECE istenen parçaları içeren `netlist` (componen
         return events
 
     try:
-        if provider_used == "ollama":
-            if not models_info["ollama_active"]:
-                raise RuntimeError(f"Yerel Ollama servisi ({ollama_url}) çalışmıyor veya ulaşılamıyor.")
+        effective_key = api_key or get_api_key_for_model(chosen_model)
+        if not effective_key:
+            raise RuntimeError(f"Seçilen bulut modeli ('{chosen_model}') için API anahtarı girilmemiş.")
+        api_key = effective_key
 
-            local_ids = [m["id"] for m in models_info.get("local_models", [])]
-            if chosen_model not in local_ids and models_info.get("default_model"):
-                chosen_model = models_info["default_model"]
-            clean_model = chosen_model.replace("ollama/", "")
-            is_reasoning_model = any(k in clean_model.lower() for k in ("deepseek-r1", "qwq", "r1"))
-
-            ollama_payload: Dict[str, Any] = {
-                "model": clean_model,
-                "system": dynamic_system_prompt,
-                "prompt": user_prompt,
-                "stream": True,
-                "options": {
-                    "temperature": 0.1,
-                    "num_predict": 2500 if is_reasoning_model else 1500
-                }
-            }
-            if not is_reasoning_model:
-                ollama_payload["format"] = "json"
-
-            with httpx.Client(timeout=180.0) as client:
-                with client.stream("POST", f"{ollama_url}/api/generate", json=ollama_payload) as response:
-                    if response.status_code != 200:
-                        raise RuntimeError(f"Ollama HTTP {response.status_code}")
-                    for line in response.iter_lines():
-                        if not line:
-                            continue
-                        try:
-                            item = json.loads(line)
-                            chunk = item.get("response", "")
-                            if chunk:
-                                accumulated_text += chunk
-                                for ev in parse_incremental_stream(accumulated_text):
-                                    yield format_sse(ev)
-                        except json.JSONDecodeError:
-                            continue
-        else:
-            if not api_key:
-                if "gemini" in chosen_model:
-                    api_key = os.getenv("GEMINI_API_KEY")
-                elif "gpt" in chosen_model:
-                    api_key = os.getenv("OPENAI_API_KEY")
-                elif "claude" in chosen_model:
-                    api_key = os.getenv("ANTHROPIC_API_KEY")
-
-            if not api_key:
-                raise RuntimeError(f"Seçilen bulut modeli ('{chosen_model}') için API anahtarı girilmemiş.")
-
-            completion = _get_litellm().completion
-            stream_resp = completion(
-                model=chosen_model,
-                messages=[
-                    {"role": "system", "content": dynamic_system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                stream=True,
-                api_key=api_key,
-                temperature=0.2,
-                max_tokens=2500
-            )
-            for chunk_obj in stream_resp:
-                if chunk_obj.choices and chunk_obj.choices[0].delta:
-                    delta = chunk_obj.choices[0].delta.content or ""
-                    if delta:
-                        accumulated_text += delta
-                        for ev in parse_incremental_stream(accumulated_text):
-                            yield format_sse(ev)
+        completion = _get_litellm().completion
+        stream_resp = completion(
+            model=chosen_model,
+            messages=[
+                {"role": "system", "content": dynamic_system_prompt},
+                {"role": "user", "content": user_prompt}
+            ],
+            stream=True,
+            api_key=api_key,
+            temperature=0.2,
+            max_tokens=2500
+        )
+        for chunk_obj in stream_resp:
+            if chunk_obj.choices and chunk_obj.choices[0].delta:
+                delta = chunk_obj.choices[0].delta.content or ""
+                if delta:
+                    accumulated_text += delta
+                    for ev in parse_incremental_stream(accumulated_text):
+                        yield format_sse(ev)
 
         duration_ms = int((time.time() - t0) * 1000)
 
@@ -2854,7 +2755,6 @@ Yukarıdaki isteğe göre SADECE istenen parçaları içeren `netlist` (componen
             inventory=inventory,
             chosen_model=chosen_model,
             provider_used=provider_used,
-            ollama_url=ollama_url,
             api_key=api_key,
             max_attempts=2,
             progress_callback=on_repair_progress
@@ -2881,7 +2781,6 @@ Yukarıdaki isteğe göre SADECE istenen parçaları içeren `netlist` (componen
             arduino_kodu=raw_code,
             chosen_model=chosen_model,
             provider_used=provider_used,
-            ollama_url=ollama_url,
             api_key=api_key,
             clean_json_fn=clean_llm_json_response
         )
@@ -2995,7 +2894,6 @@ def generate_revised_project_stream(
     revision_prompt: str,
     inventory: List[str],
     model: str = "default",
-    ollama_url: str = "http://127.0.0.1:11434",
     api_key: Optional[str] = None
 ) -> Generator[str, None, None]:
     """
@@ -3017,8 +2915,7 @@ def generate_revised_project_stream(
         })
         return
 
-    models_info = get_all_available_models(ollama_url)
-    chosen_model = model if model != "default" and model is not None else models_info["default_model"]
+    chosen_model = model if model != "default" and model is not None else DEFAULT_MODEL
 
     user_prompt = f"""MEVCUT PROJE BİLGİSİ:
 - Proje Adı: {current_project.get('proje_adi', 'Arduino Projesi')}
@@ -3048,7 +2945,7 @@ Yukarıdaki mevcut projeyi, kullanıcının revizyon isteğine göre güncelle. 
         "progressPercent": 15
     })
 
-    provider_used = "ollama" if (chosen_model.startswith("ollama/") or chosen_model == "local") else "litellm"
+    provider_used = "litellm"
     t0 = time.time()
     accumulated_text = ""
     error_note: Optional[str] = None
@@ -3175,66 +3072,30 @@ Yukarıdaki mevcut projeyi, kullanıcının revizyon isteğine göre güncelle. 
         return events
 
     try:
-        if provider_used == "ollama":
-            if not models_info["ollama_active"]:
-                raise RuntimeError(f"Yerel Ollama servisi ({ollama_url}) çalışmıyor veya ulaşılamıyor.")
+        effective_key = api_key or get_api_key_for_model(chosen_model)
+        if not effective_key:
+            raise RuntimeError(f"Seçilen bulut modeli ('{chosen_model}') için API anahtarı girilmemiş.")
+        api_key = effective_key
 
-            local_ids = [m["id"] for m in models_info.get("local_models", [])]
-            if chosen_model not in local_ids and models_info.get("default_model"):
-                chosen_model = models_info["default_model"]
-            clean_model = chosen_model.replace("ollama/", "")
-            is_reasoning_model = any(k in clean_model.lower() for k in ("deepseek-r1", "qwq", "r1"))
-
-            ollama_payload: Dict[str, Any] = {
-                "model": clean_model,
-                "system": REVISION_SYSTEM_PROMPT,
-                "prompt": user_prompt,
-                "stream": True,
-                "options": {
-                    "temperature": 0.1,
-                    "num_predict": 2500 if is_reasoning_model else 1500
-                }
-            }
-            if not is_reasoning_model:
-                ollama_payload["format"] = "json"
-
-            client_timeout = httpx.Timeout(120.0, connect=10.0)
-            with httpx.Client(timeout=client_timeout) as client:
-                with client.stream("POST", f"{ollama_url}/api/generate", json=ollama_payload) as resp:
-                    if resp.status_code != 200:
-                        raise RuntimeError(f"Ollama stream hatası: HTTP {resp.status_code}")
-                    for line in resp.iter_lines():
-                        if not line:
-                            continue
-                        try:
-                            chunk = json.loads(line)
-                            token = chunk.get("response", "")
-                            accumulated_text += token
-                            sub_events = parse_incremental_stream(accumulated_text)
-                            for sev in sub_events:
-                                yield format_sse(sev)
-                        except Exception:
-                            continue
-        else:
-            litellm = _get_litellm()
-            stream_resp = litellm.completion(
-                model=chosen_model,
-                messages=[
-                    {"role": "system", "content": REVISION_SYSTEM_PROMPT},
-                    {"role": "user", "content": user_prompt}
-                ],
-                stream=True,
-                api_key=api_key,
-                temperature=0.2
-            )
-            for chunk_obj in stream_resp:
-                if chunk_obj.choices and chunk_obj.choices[0].delta:
-                    delta = chunk_obj.choices[0].delta.content or ""
-                    if delta:
-                        accumulated_text += delta
-                        sub_events = parse_incremental_stream(accumulated_text)
-                        for sev in sub_events:
-                            yield format_sse(sev)
+        litellm = _get_litellm()
+        stream_resp = litellm.completion(
+            model=chosen_model,
+            messages=[
+                {"role": "system", "content": REVISION_SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt}
+            ],
+            stream=True,
+            api_key=api_key,
+            temperature=0.2
+        )
+        for chunk_obj in stream_resp:
+            if chunk_obj.choices and chunk_obj.choices[0].delta:
+                delta = chunk_obj.choices[0].delta.content or ""
+                if delta:
+                    accumulated_text += delta
+                    sub_events = parse_incremental_stream(accumulated_text)
+                    for sev in sub_events:
+                        yield format_sse(sev)
 
         duration_ms = int((time.time() - t0) * 1000)
         parsed = safe_parse_llm_json(accumulated_text)
@@ -3438,7 +3299,6 @@ def generate_wiring_only(
     prompt: str,
     inventory: List[str],
     model: str = "default",
-    ollama_url: str = "http://127.0.0.1:11434",
     api_key: Optional[str] = None
 ) -> WiringDesignResponse:
     """
@@ -3450,72 +3310,36 @@ def generate_wiring_only(
     if not val.is_valid:
         raise RuntimeError(val.user_message)
 
-    models_info = get_all_available_models(ollama_url)
-    chosen_model = model if model != "default" and model is not None else models_info["default_model"]
+    chosen_model = model if model != "default" and model is not None else DEFAULT_MODEL
 
     user_prompt = f"""KULLANICI PROJE İSTEĞİ: "{prompt}"
 Sadece yukarıdaki istekte belirtilen parçaları kullanarak Netlist JSON üret. Tek satır (minified) JSON döndür."""
 
     raw_text: Optional[str] = None
-    provider_used = "ollama" if (chosen_model.startswith("ollama/") or chosen_model == "local") else "litellm"
+    provider_used = "litellm"
     t0 = time.time()
     error_note: Optional[str] = None
 
-    if provider_used == "ollama":
-        if models_info["ollama_active"]:
-            local_ids = [m["id"] for m in models_info.get("local_models", [])]
-            if chosen_model not in local_ids and models_info.get("default_model"):
-                chosen_model = models_info["default_model"]
-            clean_model = chosen_model.replace("ollama/", "")
-            try:
-                res = httpx.post(
-                    f"{ollama_url}/api/generate",
-                    json={
-                        "model": clean_model,
-                        "system": WIRING_ONLY_SYSTEM_PROMPT,
-                        "prompt": user_prompt,
-                        "stream": False,
-                        "format": "json",
-                        "options": {"temperature": 0.1, "num_predict": 420}
-                    },
-                    timeout=120.0
-                )
-                if res.status_code == 200:
-                    raw_text = res.json().get("response", "")
-                else:
-                    error_note = f"Ollama HTTP {res.status_code}: {res.text[:200]}"
-            except Exception as e:
-                error_note = f"Ollama bağlantı/zaman aşımı hatası: {e}"
-                print(f"[Stage 1 Wiring] {error_note}")
-        else:
-            error_note = f"Yerel Ollama servisi ({ollama_url}) çalışmıyor veya ulaşılamıyor."
+    effective_key = api_key or get_api_key_for_model(chosen_model)
+    if effective_key:
+        try:
+            completion = _get_litellm().completion
+            response = completion(
+                model=chosen_model,
+                messages=[
+                    {"role": "system", "content": WIRING_ONLY_SYSTEM_PROMPT},
+                    {"role": "user", "content": user_prompt}
+                ],
+                response_format={"type": "json_object"},
+                api_key=effective_key,
+                temperature=0.2
+            )
+            raw_text = response.choices[0].message.content
+        except Exception as e:
+            error_note = f"Bulut AI ({chosen_model}) hatası: {e}"
+            print(f"[Stage 1 Wiring] {error_note}")
     else:
-        if not api_key:
-            if "gemini" in chosen_model:
-                api_key = os.getenv("GEMINI_API_KEY")
-            elif "gpt" in chosen_model:
-                api_key = os.getenv("OPENAI_API_KEY")
-            elif "claude" in chosen_model:
-                api_key = os.getenv("ANTHROPIC_API_KEY")
-        if api_key:
-            try:
-                completion = _get_litellm().completion
-                response = completion(
-                    model=chosen_model,
-                    messages=[
-                        {"role": "system", "content": WIRING_ONLY_SYSTEM_PROMPT},
-                        {"role": "user", "content": user_prompt}
-                    ],
-                    response_format={"type": "json_object"},
-                    api_key=api_key,
-                    temperature=0.2
-                )
-                raw_text = response.choices[0].message.content
-            except Exception as e:
-                error_note = f"Bulut AI ({chosen_model}) hatası: {e}"
-                print(f"[Stage 1 Wiring] {error_note}")
-        else:
-            error_note = f"Seçilen bulut modeli ('{chosen_model}') için API anahtarı girilmemiş."
+        error_note = f"Seçilen bulut modeli ('{chosen_model}') için API anahtarı girilmemiş."
 
     duration_ms = int((time.time() - t0) * 1000)
 
@@ -3670,7 +3494,6 @@ def generate_logic_and_code_for_wiring(
     proje_adi: str,
     netlist: CircuitNetlist,
     model: str = "default",
-    ollama_url: str = "http://127.0.0.1:11434",
     api_key: Optional[str] = None
 ) -> LogicDesignResponse:
     """
@@ -3701,69 +3524,33 @@ KABLOLAMA PİN TABLOSU:
 
 Yukarıdaki kablolamaya uygun `akis_adimlari` ve `arduino_kodu` alanlarını içeren tek satır JSON üret."""
 
-    models_info = get_all_available_models(ollama_url)
-    chosen_model = model if model != "default" and model is not None else models_info["default_model"]
+    chosen_model = model if model != "default" and model is not None else DEFAULT_MODEL
 
     raw_text: Optional[str] = None
-    provider_used = "ollama" if (chosen_model.startswith("ollama/") or chosen_model == "local") else "litellm"
+    provider_used = "litellm"
     t0 = time.time()
     error_note: Optional[str] = None
 
-    if provider_used == "ollama":
-        if models_info["ollama_active"]:
-            local_ids = [m["id"] for m in models_info.get("local_models", [])]
-            if chosen_model not in local_ids and models_info.get("default_model"):
-                chosen_model = models_info["default_model"]
-            clean_model = chosen_model.replace("ollama/", "")
-            try:
-                res = httpx.post(
-                    f"{ollama_url}/api/generate",
-                    json={
-                        "model": clean_model,
-                        "system": LOGIC_ONLY_SYSTEM_PROMPT,
-                        "prompt": user_prompt,
-                        "stream": False,
-                        "format": "json",
-                        "options": {"temperature": 0.1, "num_predict": 550}
-                    },
-                    timeout=120.0
-                )
-                if res.status_code == 200:
-                    raw_text = res.json().get("response", "")
-                else:
-                    error_note = f"Ollama HTTP {res.status_code}: {res.text[:200]}"
-            except Exception as e:
-                error_note = f"Ollama bağlantı/zaman aşımı hatası: {e}"
-                print(f"[Stage 2 Logic] {error_note}")
-        else:
-            error_note = f"Yerel Ollama servisi ({ollama_url}) çalışmıyor veya ulaşılamıyor."
+    effective_key = api_key or get_api_key_for_model(chosen_model)
+    if effective_key:
+        try:
+            completion = _get_litellm().completion
+            response = completion(
+                model=chosen_model,
+                messages=[
+                    {"role": "system", "content": LOGIC_ONLY_SYSTEM_PROMPT},
+                    {"role": "user", "content": user_prompt}
+                ],
+                response_format={"type": "json_object"},
+                api_key=effective_key,
+                temperature=0.2
+            )
+            raw_text = response.choices[0].message.content
+        except Exception as e:
+            error_note = f"Bulut AI ({chosen_model}) hatası: {e}"
+            print(f"[Stage 2 Logic] {error_note}")
     else:
-        if not api_key:
-            if "gemini" in chosen_model:
-                api_key = os.getenv("GEMINI_API_KEY")
-            elif "gpt" in chosen_model:
-                api_key = os.getenv("OPENAI_API_KEY")
-            elif "claude" in chosen_model:
-                api_key = os.getenv("ANTHROPIC_API_KEY")
-        if api_key:
-            try:
-                completion = _get_litellm().completion
-                response = completion(
-                    model=chosen_model,
-                    messages=[
-                        {"role": "system", "content": LOGIC_ONLY_SYSTEM_PROMPT},
-                        {"role": "user", "content": user_prompt}
-                    ],
-                    response_format={"type": "json_object"},
-                    api_key=api_key,
-                    temperature=0.2
-                )
-                raw_text = response.choices[0].message.content
-            except Exception as e:
-                error_note = f"Bulut AI ({chosen_model}) hatası: {e}"
-                print(f"[Stage 2 Logic] {error_note}")
-        else:
-            error_note = f"Seçilen bulut modeli ('{chosen_model}') için API anahtarı girilmemiş."
+        error_note = f"Seçilen bulut modeli ('{chosen_model}') için API anahtarı girilmemiş."
 
     duration_ms = int((time.time() - t0) * 1000)
 

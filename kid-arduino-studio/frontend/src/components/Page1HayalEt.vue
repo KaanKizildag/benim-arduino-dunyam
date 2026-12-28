@@ -511,7 +511,7 @@ const progressStages: ProgressStage[] = [
     id: 'stage-2',
     icon: '🧩',
     title: '2. Elektronik Parçalar Seçiliyor',
-    subtitle: 'Gerekli dirençler ve bileşen tipleri (Wokwi standartlarında) hazırlanıyor...'
+    subtitle: 'Gerekli dirençler ve elektronik bileşenler hazırlanıyor...'
   },
   {
     id: 'stage-3',

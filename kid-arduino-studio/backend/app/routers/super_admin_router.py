@@ -45,8 +45,11 @@ class UpdateInstitutionRequest(BaseModel):
 class UpdateSystemSettingsRequest(BaseModel):
     default_model: Optional[str] = None
     allowed_models: Optional[List[str]] = None
-    ollama_url: Optional[str] = None
     quotas: Optional[dict] = None
+    provider_keys: Optional[dict] = None
+
+
+class FetchProviderModelsRequest(BaseModel):
     provider_keys: Optional[dict] = None
 
 
@@ -308,11 +311,22 @@ def aggregate_usage_stats_endpoint(
 
 @router.get("/settings")
 def get_system_settings_endpoint(
+    refresh: bool = False,
     _actor: User = Depends(require_role("super_admin")),
     db: Session = Depends(get_db),
 ):
     from app.services.settings_service import get_super_admin_settings_view
-    return get_super_admin_settings_view(db)
+    return get_super_admin_settings_view(db, force_refresh_models=refresh)
+
+
+@router.post("/fetch-models")
+def fetch_provider_models_endpoint(
+    req: FetchProviderModelsRequest,
+    _actor: User = Depends(require_role("super_admin")),
+    db: Session = Depends(get_db),
+):
+    from app.services.settings_service import fetch_models_for_keys
+    return fetch_models_for_keys(db=db, override_keys=req.provider_keys, force_refresh=True)
 
 
 @router.put("/settings")
@@ -327,8 +341,6 @@ def put_system_settings_endpoint(
         db=db,
         actor=actor,
         default_model=req.default_model,
-        allowed_models=req.allowed_models,
-        ollama_url=req.ollama_url,
         quotas=req.quotas,
         provider_keys=req.provider_keys,
         ip_address=_client_ip(request),

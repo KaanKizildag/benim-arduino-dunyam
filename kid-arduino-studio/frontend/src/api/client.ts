@@ -622,8 +622,21 @@ export const api = {
     return apiFetch('/api/super-admin/stats');
   },
 
-  async getSuperAdminSettings() {
-    return apiFetch('/api/super-admin/settings');
+  async getSuperAdminSettings(refresh = false) {
+    const qs = refresh ? '?refresh=true' : '';
+    return apiFetch(`/api/super-admin/settings${qs}`);
+  },
+
+  async fetchSuperAdminModels(providerKeys?: Record<string, string>) {
+    return apiFetch<{
+      models: Array<{ id: string; name: string; raw_name?: string; provider: string; category: string }>;
+      by_provider: Record<string, Array<{ id: string; name: string; raw_name?: string; provider: string; category: string }>>;
+      errors: Record<string, string | null>;
+      configured_providers: string[];
+    }>('/api/super-admin/fetch-models', {
+      method: 'POST',
+      body: { provider_keys: providerKeys || undefined },
+    });
   },
 
   async updateSuperAdminSettings(payload: Record<string, any>) {

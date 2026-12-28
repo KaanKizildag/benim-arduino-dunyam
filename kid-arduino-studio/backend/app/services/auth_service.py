@@ -176,6 +176,22 @@ def authenticate_adult(
         )
     ).scalar_one_or_none()
 
+    # Sistemde henüz hiç super_admin yoksa .env içindeki INITIAL_SUPER_ADMIN_* bilgilerini anında uygula
+    if not user:
+        has_super_admin = db.execute(select(User.id).where(User.role == "super_admin")).first()
+        if not has_super_admin:
+            bootstrapped = bootstrap_super_admin_from_env(db)
+            if bootstrapped:
+                user = db.execute(
+                    select(User).where(
+                        User.role.in_(ADULT_ROLES),
+                        or_(
+                            func.lower(User.username) == clean_id,
+                            func.lower(User.email) == clean_id,
+                        ),
+                    )
+                ).scalar_one_or_none()
+
     now = utcnow()
     if user:
         locked_until = _as_utc(user.locked_until)
@@ -665,18 +681,27 @@ def bootstrap_super_admin_from_env(db: Session) -> Optional[User]:
     tanımlıysa ve sistemde henüz hiç super_admin yoksa ilk hesabı oluşturur.
     Kod içinde sabit parola tutulmaz.
     """
+    from app.config import read_env_value
+
     existing = db.execute(select(User).where(User.role == "super_admin")).first()
     if existing:
         return existing[0]
 
-    username = (os.getenv("INITIAL_SUPER_ADMIN_USERNAME") or "").strip()
-    password = (os.getenv("INITIAL_SUPER_ADMIN_PASSWORD") or "").strip()
-    email = (os.getenv("INITIAL_SUPER_ADMIN_EMAIL") or "").strip() or None
+    username = read_env_value("INITIAL_SUPER_ADMIN_USERNAME").strip().strip('"').strip("'")
+    password = read_env_value("INITIAL_SUPER_ADMIN_PASSWORD").strip().strip('"').strip("'")
+    email = read_env_value("INITIAL_SUPER_ADMIN_EMAIL").strip().strip('"').strip("'") or None
 
     if not username or not password:
         return None
     if len(password) < 8:
         print("[Bootstrap] INITIAL_SUPER_ADMIN_PASSWORD en az 8 karakter olmalıdır; atlandı.")
+        return None
+
+    conflict_conds = [func.lower(User.username) == username.lower()]
+    if email:
+        conflict_conds.append(func.lower(User.email) == email.lower())
+    if db.execute(select(User.id).where(or_(*conflict_conds))).first():
+        print(f"[Bootstrap] '{username}' kullanıcı adı veya e-posta adresi zaten başka bir hesapta kayıtlı; atlandı.")
         return None
 
     admin = User(
@@ -700,4 +725,5 @@ def bootstrap_super_admin_from_env(db: Session) -> Optional[User]:
         metadata={"status": "created"},
     )
     db.commit()
+    print(f"[Bootstrap] .env üzerinden super_admin oluşturuldu: username={admin.username}")
     return admin

@@ -196,7 +196,7 @@
               v-else
               class="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-300 text-[10px] font-bold text-slate-600 text-center"
             >
-              🔒 Fotoğraf/video eklemek için velinin KVKK açık rızasını onaylaması gerekir.
+              🔒 Fotoğraf/video eklemek için velinin açık rızasını onaylaması gerekir.
             </div>
             <div v-if="uploadStatusByProject[entry.id]" class="mt-1 text-[11px] font-black text-emerald-700 text-center">
               {{ uploadStatusByProject[entry.id] }}
@@ -276,7 +276,7 @@ async function onFileSelected(projectId: string, ev: Event) {
   uploadStatusByProject.value[projectId] = '';
   try {
     await api.uploadProjectMedia(projectId, file, 'Evde kurduğum devre!');
-    uploadStatusByProject.value[projectId] = '✅ Fotoğraf/video velinle paylaşıldı! (EXIF verileri temizlendi)';
+    uploadStatusByProject.value[projectId] = '✅ Fotoğraf/video velinle paylaşıldı!';
   } catch (err: any) {
     uploadStatusByProject.value[projectId] = `⚠️ ${err?.message || 'Medya yüklenemedi.'}`;
   } finally {

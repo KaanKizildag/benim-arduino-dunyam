@@ -5,16 +5,59 @@ Uygulama genelinde merkezi konfigürasyon ve ortam değişkenleri yönetimi.
 import os
 import secrets
 from typing import List, Optional
-from dotenv import load_dotenv
-
-load_dotenv()
+from dotenv import dotenv_values, load_dotenv
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ENV_FILE_PATH = os.path.join(BACKEND_DIR, ".env")
 DEFAULT_DATA_DIR = os.path.join(BACKEND_DIR, "data")
 
-OLLAMA_API_BASE = os.getenv("OLLAMA_API_BASE") or os.getenv("OLLAMA_URL") or "http://127.0.0.1:11434"
-OLLAMA_BASE_URL = OLLAMA_API_BASE
-DEFAULT_MODEL = os.getenv("LLM_MODEL") or "gemini/gemini-2.5-flash"
+
+def load_backend_env() -> None:
+    """
+    backend/.env dosyasını çalışma dizininden bağımsız olarak yükler.
+    Mevcut dolu ortam değişkenlerini ezmez; boş veya tanımsız olanları .env'den doldurur.
+    """
+    if not os.path.isfile(ENV_FILE_PATH):
+        return
+    load_dotenv(ENV_FILE_PATH, override=False)
+    try:
+        file_values = dotenv_values(ENV_FILE_PATH)
+        for key, val in file_values.items():
+            if val is not None and val.strip() and not (os.environ.get(key) or "").strip():
+                os.environ[key] = val.strip()
+    except Exception:
+        pass
+
+
+def read_env_value(key: str, default: str = "") -> str:
+    """
+    Önce os.environ'dan, boşsa doğrudan backend/.env dosyasından güncel değeri okur.
+    Sunucu çalışırken .env düzenlense bile yeni değerleri yakalar.
+    """
+    env_val = (os.getenv(key) or "").strip()
+    if env_val:
+        return env_val
+    if os.path.isfile(ENV_FILE_PATH):
+        try:
+            file_val = (dotenv_values(ENV_FILE_PATH).get(key) or "").strip()
+            if file_val:
+                return file_val
+        except Exception:
+            pass
+    return default
+
+
+load_backend_env()
+
+
+def _resolve_default_model() -> str:
+    raw = (os.getenv("LLM_MODEL") or "").strip()
+    if not raw or raw.lower().startswith("ollama/") or raw.lower().startswith("ollama_chat/") or raw.lower() == "local":
+        return "gemini/gemini-2.5-flash"
+    return raw
+
+
+DEFAULT_MODEL = _resolve_default_model()
 PORT = int(os.getenv("PORT") or "8001")
 ARDUINO_CLI_PATH = os.getenv("ARDUINO_CLI_PATH") or "arduino-cli"
 
@@ -69,9 +112,9 @@ def get_api_key_for_model(model: str, explicit_key: Optional[str] = None) -> Opt
 
     model_lower = (model or "").lower()
     if "gemini" in model_lower:
-        return os.getenv("GEMINI_API_KEY") or None
-    if "gpt" in model_lower or "openai" in model_lower:
-        return os.getenv("OPENAI_API_KEY") or None
+        return read_env_value("GEMINI_API_KEY") or None
+    if any(k in model_lower for k in ("gpt", "openai", "o1", "o3", "o4", "chatgpt")):
+        return read_env_value("OPENAI_API_KEY") or None
     if "claude" in model_lower or "anthropic" in model_lower:
-        return os.getenv("ANTHROPIC_API_KEY") or None
+        return read_env_value("ANTHROPIC_API_KEY") or None
     return None

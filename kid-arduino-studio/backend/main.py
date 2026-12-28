@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import inspect
 import os
 import json
@@ -8,9 +9,16 @@ from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from dotenv import load_dotenv
 
 os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+
+from app.config import (
+    CSRF_HEADER_NAME,
+    get_cors_allowed_origins,
+    load_backend_env,
+)
+
+load_backend_env()
 
 from schemas import (
     ProjeTasarimi,
@@ -42,11 +50,6 @@ from arduino_service import (
     find_arduino_cli_binary,
     ensure_starter_kit_libraries,
 )
-from app.config import (
-    CSRF_HEADER_NAME,
-    OLLAMA_API_BASE,
-    get_cors_allowed_origins,
-)
 from app.db.models import User
 from app.db.session import get_db, get_session_local, init_db
 from app.auth.deps import authenticate_websocket, get_current_user, require_role
@@ -59,12 +62,27 @@ from app.routers.super_admin_router import router as super_admin_router
 from app.routers.consent_media_router import router as consent_media_router
 from app.routers.individual_router import router as individual_router
 
-load_dotenv()
+
+@asynccontextmanager
+async def app_lifespan(_app: FastAPI):
+    """Sunucu başlarken .env ve veritabanını hazırlar, varsa ilk super_admin'i oluşturur ve temel kit kütüphanelerini doğrular."""
+    load_backend_env()
+    init_db()
+    session_factory = get_session_local()
+    with session_factory() as db:
+        bootstrap_super_admin_from_env(db)
+    cli = find_arduino_cli_binary()
+    if cli:
+        t = threading.Thread(target=ensure_starter_kit_libraries, args=(cli,), daemon=True)
+        t.start()
+    yield
+
 
 _fastapi_kwargs = {
     "title": "Kid Arduino Studio Backend",
     "description": "Çocuklar İçin AI Destekli Görsel Arduino Stüdyosu API",
     "version": "2.0.0",
+    "lifespan": app_lifespan,
 }
 if "telemetry" in inspect.signature(FastAPI.__init__).parameters:
     _fastapi_kwargs["telemetry"] = {
@@ -92,21 +110,6 @@ app.include_router(super_admin_router)
 app.include_router(consent_media_router)
 app.include_router(individual_router)
 
-
-@app.on_event("startup")
-def on_app_startup():
-    """Sunucu başlarken veritabanını hazırlar, varsa ilk super_admin'i oluşturur ve temel kit kütüphanelerini doğrular."""
-    init_db()
-    session_factory = get_session_local()
-    with session_factory() as db:
-        bootstrap_super_admin_from_env(db)
-    cli = find_arduino_cli_binary()
-    if cli:
-        t = threading.Thread(target=ensure_starter_kit_libraries, args=(cli,), daemon=True)
-        t.start()
-
-
-DEFAULT_OLLAMA_URL = OLLAMA_API_BASE
 MAKER_ROLES = ("student", "teacher", "school_admin", "school_staff")
 
 
@@ -173,12 +176,12 @@ def health_check():
 
 @app.get("/api/models")
 def list_available_models(_actor: User = Depends(get_current_user)):
-    """Sunucu tarafında izin verilen aktif AI model bilgisini döner (API anahtarı sızdırmaz)."""
+    """Sunucu tarafında tanımlı aktif AI model bilgisini döner (API anahtarı sızdırmaz)."""
     try:
         from app.services.settings_service import get_public_models_response
         return get_public_models_response()
     except Exception:
-        info = get_all_available_models(ollama_url=DEFAULT_OLLAMA_URL)
+        info = get_all_available_models()
         info.pop("configured_keys", None)
         return info
 
@@ -280,23 +283,22 @@ def generate_wiring_endpoint(
 
     inventory = _normalize_inventory(req.inventory)
     resolved_model = "default"
+    api_key = None
     try:
         from app.services.settings_service import resolve_server_model_and_key
         from app.services.quota_service import enforce_and_record_ai_quota
-        resolved_model, api_key, ollama_url = resolve_server_model_and_key(db)
+        resolved_model, api_key = resolve_server_model_and_key(db)
         enforce_and_record_ai_quota(db, actor, is_project_generation=True, is_cache_hit=False)
     except HTTPException:
         raise
     except ImportError:
         api_key = None
-        ollama_url = DEFAULT_OLLAMA_URL
 
     try:
         return generate_wiring_only(
             prompt=req.prompt,
             inventory=inventory,
             model=resolved_model,
-            ollama_url=ollama_url,
             api_key=api_key,
         )
     except RuntimeError as e:
@@ -314,16 +316,16 @@ def generate_logic_endpoint(
         raise HTTPException(status_code=400, detail=prompt_val.user_message)
 
     resolved_model = "default"
+    api_key = None
     try:
         from app.services.settings_service import resolve_server_model_and_key
         from app.services.quota_service import enforce_and_record_ai_quota
-        resolved_model, api_key, ollama_url = resolve_server_model_and_key(db)
+        resolved_model, api_key = resolve_server_model_and_key(db)
         enforce_and_record_ai_quota(db, actor, is_project_generation=False, is_cache_hit=False)
     except HTTPException:
         raise
     except ImportError:
         api_key = None
-        ollama_url = DEFAULT_OLLAMA_URL
 
     try:
         return generate_logic_and_code_for_wiring(
@@ -331,7 +333,6 @@ def generate_logic_endpoint(
             proje_adi=req.proje_adi or "Akıllı Arduino Projem",
             netlist=req.netlist,
             model=resolved_model,
-            ollama_url=ollama_url,
             api_key=api_key,
         )
     except RuntimeError as e:
@@ -353,11 +354,12 @@ def generate_project(
 
     inventory = _normalize_inventory(req.inventory)
     resolved_model = "default"
+    api_key = None
     try:
         from app.llm.cache import get_cached_project
         from app.services.settings_service import resolve_server_model_and_key
         from app.services.quota_service import enforce_and_record_ai_quota
-        resolved_model, api_key, ollama_url = resolve_server_model_and_key(db)
+        resolved_model, api_key = resolve_server_model_and_key(db)
         cached = get_cached_project(req.prompt, inventory, resolved_model)
         enforce_and_record_ai_quota(db, actor, is_project_generation=True, is_cache_hit=bool(cached))
         if cached:
@@ -366,14 +368,12 @@ def generate_project(
         raise
     except ImportError:
         api_key = None
-        ollama_url = DEFAULT_OLLAMA_URL
 
     try:
         result = generate_full_project_one_shot(
             prompt=req.prompt,
             inventory=inventory,
             model=resolved_model,
-            ollama_url=ollama_url,
             api_key=api_key,
         )
         from app.llm.cache import set_cached_project
@@ -407,24 +407,23 @@ def generate_project_stream_endpoint(
 
     inventory = _normalize_inventory(req.inventory)
     resolved_model = "default"
+    api_key = None
     try:
         from app.llm.cache import get_cached_project
         from app.services.settings_service import resolve_server_model_and_key
         from app.services.quota_service import enforce_and_record_ai_quota
-        resolved_model, api_key, ollama_url = resolve_server_model_and_key(db)
+        resolved_model, api_key = resolve_server_model_and_key(db)
         is_hit = get_cached_project(req.prompt, inventory, resolved_model) is not None
         enforce_and_record_ai_quota(db, actor, is_project_generation=True, is_cache_hit=is_hit)
     except HTTPException:
         raise
     except ImportError:
         api_key = None
-        ollama_url = DEFAULT_OLLAMA_URL
 
     generator = generate_full_project_stream(
         prompt=req.prompt,
         inventory=inventory,
         model=resolved_model,
-        ollama_url=ollama_url,
         api_key=api_key,
     )
 
@@ -454,23 +453,22 @@ def revise_project_stream_endpoint(
 
     inventory = _normalize_inventory(req.inventory)
     resolved_model = "default"
+    api_key = None
     try:
         from app.services.settings_service import resolve_server_model_and_key
         from app.services.quota_service import enforce_and_record_ai_quota
-        resolved_model, api_key, ollama_url = resolve_server_model_and_key(db)
+        resolved_model, api_key = resolve_server_model_and_key(db)
         enforce_and_record_ai_quota(db, actor, is_project_generation=False, is_cache_hit=False)
     except HTTPException:
         raise
     except ImportError:
         api_key = None
-        ollama_url = DEFAULT_OLLAMA_URL
 
     generator = generate_revised_project_stream(
         current_project=req.current_project.model_dump(by_alias=True),
         revision_prompt=req.revision_prompt,
         inventory=inventory,
         model=resolved_model,
-        ollama_url=ollama_url,
         api_key=api_key,
     )
 
@@ -516,11 +514,10 @@ def fix_code(
 
     resolved_model = None
     resolved_api_key = None
-    resolved_ollama_url = DEFAULT_OLLAMA_URL
     try:
         from app.services.settings_service import resolve_server_model_and_key
         from app.services.quota_service import enforce_and_record_ai_quota
-        resolved_model, resolved_api_key, resolved_ollama_url = resolve_server_model_and_key(db)
+        resolved_model, resolved_api_key = resolve_server_model_and_key(db)
         enforce_and_record_ai_quota(db, actor, is_project_generation=False, is_cache_hit=False)
     except HTTPException:
         raise
@@ -533,7 +530,6 @@ def fix_code(
         project_context=req.project_context or "",
         model=resolved_model,
         api_key=resolved_api_key,
-        ollama_url=resolved_ollama_url,
     )
     return {"fixed_code": fixed_code}
 

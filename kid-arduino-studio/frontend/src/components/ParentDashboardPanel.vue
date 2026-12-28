@@ -187,7 +187,7 @@ async function handleParentUploadMedia(projectId: string, ev: Event) {
   errorBanner.value = '';
   try {
     await api.uploadProjectMedia(projectId, file, 'Aile proje hatırası');
-    statusBanner.value = 'Fotoğraf/video EXIF verileri temizlenerek projeye eklendi! 📸';
+    statusBanner.value = 'Fotoğraf/video projeye eklendi! 📸';
     await loadParentData();
   } catch (err: any) {
     errorBanner.value = err?.message || 'Medya yüklenemedi.';
@@ -200,7 +200,7 @@ async function handleParentUploadMedia(projectId: string, ev: Event) {
 async function handleGrantConsent(studentId: string) {
   try {
     await api.grantConsent(studentId, consentTemplate.value.version, consentTemplate.value.text);
-    statusBanner.value = 'KVKK medya açık rızası onaylandı ve kaydedildi.';
+    statusBanner.value = 'Medya açık rızası onaylandı ve kaydedildi.';
     await loadParentData();
   } catch (err: any) {
     errorBanner.value = err?.message || 'Rıza kaydedilemedi.';
@@ -240,7 +240,7 @@ onMounted(() => {
         </div>
         <div>
           <h1 class="text-lg sm:text-xl font-black text-slate-900">
-            {{ isIndividualParent ? 'Bireysel Aile & Veli Paneli' : 'Veli Bilgilendirme & KVKK Paneli' }}
+            {{ isIndividualParent ? 'Bireysel Aile & Veli Paneli' : 'Veli Bilgilendirme Paneli' }}
           </h1>
           <p class="text-xs font-extrabold text-slate-700">
             {{ isIndividualParent ? '🏠 Bireysel Aile Hesabı' : user?.institution_name }} • {{ user?.display_name }}
@@ -394,7 +394,7 @@ onMounted(() => {
       <!-- 1. KVKK AÇIK RIZA YÖNETİMİ & ÇOCUK KARTLARI -->
       <section class="bg-white rounded-3xl p-5 border-[3px] border-slate-900 shadow-[0_4px_0_#0f172a] space-y-3">
         <div class="flex items-center justify-between flex-wrap gap-2">
-          <h2 class="text-base font-black text-slate-900">🛡️ KVKK Açık Rıza Beyanı ({{ consentTemplate.version }})</h2>
+          <h2 class="text-base font-black text-slate-900">🛡️ Açık Rıza Beyanı</h2>
           <span class="text-[11px] font-bold text-slate-500">İstediğiniz an rızayı verebilir veya geri çekebilirsiniz</span>
         </div>
 
@@ -569,7 +569,7 @@ onMounted(() => {
                 />
               </label>
               <span v-else class="text-[11px] font-bold text-amber-800">
-                🔒 Fotoğraf/video eklemek için yukarıdan KVKK açık rızasını onaylayın.
+                🔒 Fotoğraf/video eklemek için yukarıdan açık rızayı onaylayın.
               </span>
             </div>
           </div>

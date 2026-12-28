@@ -48,7 +48,7 @@ function openStudioPreview() {
   <div v-if="!authReady" class="min-h-screen doodle-bg flex items-center justify-center p-4 select-none">
     <div class="bg-white rounded-3xl px-6 py-4 border-[3px] border-slate-900 shadow-[0_6px_0_#0f172a] font-black text-sm flex items-center gap-2">
       <span class="animate-spin text-xl">⚙️</span>
-      <span>Atölye Güvenlik Oturumu Kontrol Ediliyor...</span>
+      <span>Oturum Kontrol Ediliyor...</span>
     </div>
   </div>
 

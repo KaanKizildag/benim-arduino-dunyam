@@ -189,17 +189,15 @@ export interface ModelOption {
   id: string;
   name: string;
   raw_name?: string;
-  provider: 'local' | 'gemini' | 'openai' | 'anthropic';
+  provider: 'gemini' | 'openai' | 'anthropic';
   category: string;
-  badge: string;
+  badge?: string;
 }
 
 export type ModelInfo = ModelOption;
 
 export interface ModelsResponse {
-  ollama_active?: boolean;
   default_model: string;
-  local_models: ModelOption[];
   cloud_models: ModelOption[];
   configured_keys?: Record<string, boolean>;
   server_managed?: boolean;

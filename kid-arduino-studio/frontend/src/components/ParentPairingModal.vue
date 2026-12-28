@@ -200,7 +200,7 @@ watch(
                 <div class="text-xs font-black text-slate-900 truncate">{{ p.display_name }}</div>
                 <div class="text-[11px] font-bold text-slate-600">{{ p.relation_label }}</div>
                 <div class="text-[10px] font-black" :class="p.consent_active ? 'text-emerald-700' : 'text-amber-700'">
-                  {{ p.consent_active ? '✅ KVKK Medya Rızası Aktif' : '⏳ Medya Rızası Onaylanmadı' }}
+                  {{ p.consent_active ? '✅ Medya Rızası Aktif' : '⏳ Medya Rızası Onaylanmadı' }}
                 </div>
               </div>
             </div>

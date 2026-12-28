@@ -37,13 +37,15 @@ def _attach_sqlite_pragmas(engine: Engine, db_url: str) -> None:
 
 
 def resolve_database_url(explicit_url: Optional[str] = None) -> str:
-    if explicit_url:
-        return explicit_url
-    env_url = os.getenv("DATABASE_URL")
-    if env_url:
-        return env_url
-    from app.config import DATABASE_URL
-    return DATABASE_URL
+    from app.config import BACKEND_DIR, DATABASE_URL
+
+    url = explicit_url or os.getenv("DATABASE_URL") or DATABASE_URL
+    # Göreceli SQLite yollarını (sqlite:///./data/...) çalışma dizinine değil backend/ dizinine sabitle
+    if url.startswith("sqlite:///./") or url.startswith("sqlite:///.\\"):
+        rel_path = url[len("sqlite:///./"):]
+        abs_path = os.path.abspath(os.path.join(BACKEND_DIR, rel_path)).replace("\\", "/")
+        return f"sqlite:///{abs_path}"
+    return url
 
 
 def reset_db_engine(explicit_url: Optional[str] = None) -> Engine:

@@ -1182,7 +1182,12 @@ watch(
 
       let targetPort = webSerialPortInstance;
       if (!targetPort && pairedWebSerialPorts.value.length > 0) {
-        targetPort = pairedWebSerialPorts.value[0];
+        if (selectedPort.value.startsWith('webserial:')) {
+          const idx = parseInt(selectedPort.value.split(':')[1] || '0', 10);
+          targetPort = pairedWebSerialPorts.value[idx] || pairedWebSerialPorts.value[0];
+        } else {
+          targetPort = pairedWebSerialPorts.value[0];
+        }
       }
 
       if (targetPort) {
@@ -1196,6 +1201,9 @@ watch(
               if (pct === 25 || pct === 50 || pct === 75 || pct === 100) {
                 appendSerialLine(`[WEB SERIAL YAZMA] %${pct} aktarıldı...`, 'system');
               }
+            },
+            (logMsg) => {
+              appendSerialLine(logMsg, 'system');
             }
           );
 

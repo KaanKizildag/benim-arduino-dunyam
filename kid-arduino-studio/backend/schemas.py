@@ -156,7 +156,7 @@ class AILogEntry(BaseModel):
     timestamp: str = Field(..., description="İstek zamanı")
     stage: str = Field(..., description="Aşama adı: 1. Aşama (Kablolama), 2. Aşama (Akış & Kod), Repair vb.")
     model: str = Field(..., description="Kullanılan AI modeli")
-    provider: str = Field(..., description="ollama veya litellm")
+    provider: str = Field(..., description="Sağlayıcı (litellm veya cache)")
     duration_ms: int = Field(default=0, description="Yanıt süresi (milisaniye)")
     status: str = Field(default="SUCCESS", description="SUCCESS, REPAIRED, FALLBACK, ERROR")
     user_goal: str = Field(default="", description="Kullanıcının yazdığı orijinal proje fikri")

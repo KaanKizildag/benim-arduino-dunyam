@@ -605,61 +605,30 @@ def _call_llm_for_flow(
     system_prompt: str,
     user_prompt: str,
     chosen_model: str,
-    provider_used: str,
-    ollama_url: str,
     api_key: Optional[str],
 ) -> Optional[str]:
-    if provider_used == "ollama":
-        clean_model = chosen_model.replace("ollama/", "")
-        is_reasoning = any(k in clean_model.lower() for k in ("deepseek-r1", "qwq", "r1"))
-        payload: Dict[str, Any] = {
-            "model": clean_model,
-            "system": system_prompt,
-            "prompt": user_prompt,
-            "stream": False,
-            "options": {
-                "temperature": 0.15,
-                "num_predict": 1400 if is_reasoning else 750,
-            },
-        }
-        if not is_reasoning:
-            payload["format"] = "json"
-        try:
-            res = httpx.post(f"{ollama_url}/api/generate", json=payload, timeout=90.0)
-            if res.status_code == 200:
-                return res.json().get("response", "")
-        except Exception as e:
-            print(f"[Flow AI] Ollama hatası: {e}")
-            return None
-    else:
-        key = api_key
-        if not key:
-            if "gemini" in chosen_model:
-                key = os.getenv("GEMINI_API_KEY")
-            elif "gpt" in chosen_model:
-                key = os.getenv("OPENAI_API_KEY")
-            elif "claude" in chosen_model:
-                key = os.getenv("ANTHROPIC_API_KEY")
-        if not key:
-            return None
-        try:
-            from litellm import completion
+    from app.config import get_api_key_for_model
 
-            response = completion(
-                model=chosen_model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                response_format={"type": "json_object"},
-                api_key=key,
-                temperature=0.15,
-            )
-            return response.choices[0].message.content
-        except Exception as e:
-            print(f"[Flow AI] Bulut AI hatası: {e}")
-            return None
-    return None
+    key = api_key or get_api_key_for_model(chosen_model)
+    if not key:
+        return None
+    try:
+        from litellm import completion
+
+        response = completion(
+            model=chosen_model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            response_format={"type": "json_object"},
+            api_key=key,
+            temperature=0.15,
+        )
+        return response.choices[0].message.content
+    except Exception as e:
+        print(f"[Flow AI] Bulut AI hatası: {e}")
+        return None
 
 
 def generate_flow_from_code(
@@ -667,10 +636,9 @@ def generate_flow_from_code(
     netlist: CircuitNetlist,
     arduino_kodu: str,
     chosen_model: str,
-    provider_used: str,
-    ollama_url: str,
     api_key: Optional[str],
     clean_json_fn: Callable[[str], str],
+    provider_used: str = "litellm",
 ) -> Tuple[AkisDiyagrami, List[str], str]:
     """
     Öncelikle Arduino kodunu deterministik olarak analiz ederek sebep-sonuç akış diyagramını
@@ -702,8 +670,6 @@ def generate_flow_from_code(
         system_prompt=FLOW_FROM_CODE_SYSTEM_PROMPT,
         user_prompt=base_user_prompt,
         chosen_model=chosen_model,
-        provider_used=provider_used,
-        ollama_url=ollama_url,
         api_key=api_key,
     )
     if raw and raw.strip():

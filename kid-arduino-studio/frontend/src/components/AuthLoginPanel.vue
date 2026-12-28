@@ -552,7 +552,7 @@ async function handleParentRegister() {
               class="space-y-3"
             >
               <div class="p-3 rounded-2xl bg-emerald-50 border-2 border-emerald-400 text-[11px] font-extrabold text-emerald-950">
-                🛡️ KVKK Güvencesi: Çocuklardan e-posta veya telefon istemiyoruz! İstediğin zaman içerideki kodla velini bağlayabilirsin.
+                E-posta veya telefon gerekmez! İstediğin zaman içerideki kodla velini bağlayabilirsin.
               </div>
 
               <div>

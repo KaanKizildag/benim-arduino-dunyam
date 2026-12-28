@@ -120,11 +120,11 @@ class TestApiUpload(unittest.TestCase):
         self.assertEqual(res.json(), expected)
         mock_upload.assert_called_once_with("void setup() {}\nvoid loop() {}\n", "auto")
 
-    def test_fix_code_passes_server_model_key_and_ollama_url(self):
+    def test_fix_code_passes_server_model_and_key(self):
         csrf = self._login_student()
         with patch(
             "app.services.settings_service.resolve_server_model_and_key",
-            return_value=("ollama/qwen2.5-coder:1.5b", "secret-key", "http://ollama.local:11434"),
+            return_value=("gemini/gemini-2.5-flash", "secret-key"),
         ), patch(
             "main.fix_arduino_code",
             return_value="void setup() {}\nvoid loop() {}\n",
@@ -144,9 +144,8 @@ class TestApiUpload(unittest.TestCase):
             code="void setup() { bad }\nvoid loop() {}\n",
             error="error: 'bad' was not declared in this scope",
             project_context="Gece lambası projesi",
-            model="ollama/qwen2.5-coder:1.5b",
+            model="gemini/gemini-2.5-flash",
             api_key="secret-key",
-            ollama_url="http://ollama.local:11434",
         )
 
 

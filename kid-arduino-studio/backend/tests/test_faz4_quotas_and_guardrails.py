@@ -209,6 +209,40 @@ class TestFaz4QuotasModelsAndGuardrails(unittest.TestCase):
         self.assertIn("öğretmenine kontrol ettir", sys_prompt.lower())
         self.assertLess(len(sys_prompt), 3500)
 
+    def test_super_admin_dynamic_model_fetch_and_no_ollama(self):
+        sadmin = self._login_super_admin()
+
+        # Ollama modeli seçmeye çalışmak reddedilmeli (400)
+        bad = sadmin.put(
+            "/api/super-admin/settings",
+            json={"default_model": "ollama/qwen2.5-coder:1.5b"},
+        )
+        self.assertEqual(bad.status_code, 400)
+
+        # Token girildiğinde yalnız o sağlayıcının modelleri dönmeli
+        fake_models = [
+            {
+                "id": "gemini/gemini-2.5-flash",
+                "name": "Gemini 2.5 Flash",
+                "raw_name": "gemini-2.5-flash",
+                "provider": "gemini",
+                "category": "Google Gemini",
+            }
+        ]
+        with patch(
+            "ai_service.fetch_models_for_provider",
+            side_effect=lambda provider, key, force_refresh=False: (fake_models, None) if (provider == "gemini" and key) else ([], None),
+        ):
+            fetched = sadmin.post(
+                "/api/super-admin/fetch-models",
+                json={"provider_keys": {"gemini": "AIzaSyLiveTokenTest1234"}},
+            )
+        self.assertEqual(fetched.status_code, 200, fetched.text)
+        body = fetched.json()
+        self.assertEqual(len(body["models"]), 1)
+        self.assertEqual(body["models"][0]["id"], "gemini/gemini-2.5-flash")
+        self.assertNotIn("ollama", fetched.text.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

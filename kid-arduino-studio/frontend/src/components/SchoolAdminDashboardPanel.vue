@@ -284,7 +284,7 @@ onMounted(() => {
 
           <template v-if="newUserRole === 'student'">
             <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-400 text-[11px] font-bold text-amber-950">
-              🛡️ KVKK Veri Minimizasyonu: Öğrenciler için e-posta veya telefon bilgisi toplanmaz; yalnız 4-6 haneli PIN belirlenir.
+              Öğrenciler için yalnızca 4-6 haneli PIN kodu belirlenir.
             </div>
             <div>
               <label class="block text-[11px] font-black mb-1">Öğrenci PIN Kodu (4-6 Rakam)</label>
@@ -424,7 +424,7 @@ onMounted(() => {
 
       <!-- SEKME 4: AUDIT LOG -->
       <div v-else class="bg-white rounded-3xl p-4 border-[3px] border-slate-900 shadow-[0_4px_0_#0f172a] overflow-x-auto">
-        <h3 class="text-sm font-black mb-2">🛡️ Kurum Denetim Günlüğü (Audit Log)</h3>
+        <h3 class="text-sm font-black mb-2">🛡️ Kurum Denetim Günlüğü</h3>
         <table class="w-full text-left text-xs font-bold border-collapse">
           <thead>
             <tr class="border-b-2 border-slate-900 text-slate-600">

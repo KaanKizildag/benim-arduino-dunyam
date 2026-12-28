@@ -597,7 +597,7 @@ async function handleGenerateProject(prompt: string) {
     if (!projChecked.netlist || !Array.isArray(projChecked.netlist.components) || projChecked.netlist.components.length === 0) {
       currentProject.value = createEmptyProject();
       currentStep.value = 1;
-      aiErrorMessage.value = 'Yapay zeka geçerli bir devre şeması (netlist) döndürmedi.';
+      aiErrorMessage.value = 'Yapay zeka geçerli bir devre şeması döndürmedi.';
       return;
     }
 

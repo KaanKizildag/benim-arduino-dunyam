@@ -175,7 +175,7 @@ async function handleMediaUpload(projectId: string, event: Event) {
     await api.uploadProjectMedia(projectId, file, mediaCaption.value[projectId] || '');
     mediaCaption.value[projectId] = '';
     await fetchMediaForProject(projectId);
-    statusBanner.value = 'Fotoğraf/Video güvenle yüklendi (EXIF temizlendi) ve veliye bildirim iletildi! 📸';
+    statusBanner.value = 'Fotoğraf/Video güvenle yüklendi ve veliye bildirim iletildi! 📸';
   } catch (err: any) {
     errorBanner.value = err?.message || 'Medya yüklenemedi.';
   } finally {
@@ -406,7 +406,7 @@ onMounted(() => {
           </div>
 
           <details class="rounded-2xl bg-slate-900 text-emerald-300 p-3 border-2 border-slate-900 text-xs">
-            <summary class="font-black cursor-pointer text-white">💻 Arduino C++ Kodunu ve Parçaları İncele (Salt Okunur)</summary>
+            <summary class="font-black cursor-pointer text-white">💻 Arduino C++ Kodunu ve Parçaları İncele</summary>
             <pre class="mt-2 overflow-x-auto font-mono text-[11px] whitespace-pre-wrap">{{ proj.project.arduino_kodu }}</pre>
           </details>
 
@@ -451,7 +451,7 @@ onMounted(() => {
                 </div>
               </template>
               <span v-else class="px-2.5 py-1 rounded-lg bg-amber-100 border border-slate-900 text-[11px] font-black text-amber-950">
-                🔒 Veli açık rızası olmadığı için medya yükleme kapalıdır (KVKK)
+                🔒 Veli açık rızası olmadığı için medya yükleme kapalıdır
               </span>
             </div>
 
@@ -495,7 +495,7 @@ onMounted(() => {
           {{ resetPinResult.pin }}
         </div>
         <p class="text-xs font-bold text-slate-600">
-          Bu PIN kodunu öğrencinize söyleyebilirsiniz. Güvenlik nedeniyle sistemde yalnızca şifrelenmiş (Argon2) özeti saklanır.
+          Bu PIN kodunu öğrencinize söyleyebilirsiniz. Güvenlik nedeniyle bu kod daha sonra tekrar görüntülenemez.
         </p>
         <button
           type="button"

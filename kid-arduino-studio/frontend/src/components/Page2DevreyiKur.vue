@@ -14,7 +14,7 @@
         <span v-if="isGeneratingLogic" class="animate-spin text-base">⚙️</span>
         <span v-else class="text-base">✅</span>
         <span v-if="isGeneratingLogic">
-          2. Aşama AI Ajanı Çalışıyor: Bu kablolamaya (wiring) uygun Akış Diyagramı ve Arduino Kodu hazırlanıp doğrulanıyor...
+          Devrene uygun Akış Diyagramı ve Arduino Kodu hazırlanıp doğrulanıyor...
         </span>
         <span v-else>
           Kablolama, Akış Diyagramı ve Arduino Kodu %100 Uyumlu! ({{ layoutResult.components.length }} Parça, {{ layoutResult.wires.length }} Kablo, 0 Hata)
